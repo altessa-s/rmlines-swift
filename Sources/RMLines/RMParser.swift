@@ -110,6 +110,11 @@ public enum RMParser {
         return Self.assemble(blocks)
     }
 
+    private static let supportedBlockVersions: [UInt8: UInt8] = [
+        0: 1, 1: 1, 2: 2, 3: 1, 4: 1, 5: 2, 6: 2, 7: 2,
+        8: 1, 9: 1, 10: 1, 13: 1, 14: 3, 15: 2,
+    ]
+
     /// One pass over a page's blocks, everything gathered and nothing yet
     /// decided about what is drawn: hidden layers are in here with the rest.
     static func readBlocks(_ data: Data) throws -> ParsedBlocks {
@@ -154,7 +159,6 @@ public enum RMParser {
         var otherBlocks = 0
         var unreadableStrokes = 0
         var deletedItems = 0
-        var highlights: [Highlight] = []
         var firstFailure: String?
         var paperSize: CGSize?
         // Shown unless the file says otherwise: most pages carry no flag at
@@ -165,12 +169,16 @@ public enum RMParser {
         while reader.remaining >= 8 {
             let blockLength = Int(try reader.readUInt32())
             _ = try reader.readUInt8()               // unknown field
-            _ = try reader.readUInt8()               // min_version
+            let minimumVersion = try reader.readUInt8()
             let currentVersion = try reader.readUInt8()
             let blockType = try reader.readUInt8()
 
             let blockEnd = reader.offset + blockLength
             guard blockEnd <= reader.count else { throw ParseError.unexpectedEndOfData }
+
+            if let supported = supportedBlockVersions[blockType], minimumVersion > supported {
+                throw ParseError.unsupportedBlockVersion(type: blockType, minimum: minimumVersion, supported: supported)
+            }
 
             switch blockType {
             case sceneLineItemBlock:
@@ -282,11 +290,9 @@ public enum RMParser {
                 // stroke, and is not counted as a loss — only a highlight
                 // that is there and would not read is.
                 do {
-                    if let highlight = try parseGlyphItem(&reader, end: blockEnd) {
-                        highlights.append(highlight)
-                    } else {
-                        deletedItems += 1
-                    }
+                    let item = try parseGlyphItem(&reader, end: blockEnd)
+                    if item.content == nil { deletedItems += 1 }
+                    items.append(item)
                 } catch {
                     otherBlocks += 1
                     if firstFailure == nil { firstFailure = String(describing: error) }
@@ -326,7 +332,6 @@ public enum RMParser {
             otherBlocks: otherBlocks,
             unreadableStrokes: unreadableStrokes,
             deletedItems: deletedItems,
-            highlights: highlights,
             firstFailure: firstFailure,
             paperSize: paperSize,
             backgroundVisible: backgroundVisible,
@@ -351,7 +356,6 @@ public enum RMParser {
         let otherBlocks: Int
         let unreadableStrokes: Int
         let deletedItems: Int
-        let highlights: [Highlight]
         let firstFailure: String?
         let paperSize: CGSize?
         let backgroundVisible: Bool
@@ -426,7 +430,7 @@ public enum RMParser {
                 )
             },
             anchoredStrokes: handwriting.anchored,
-            highlights: blocks.highlights,
+            highlights: scene.highlights,
             images: images
         )
     }
@@ -611,8 +615,12 @@ public enum RMParser {
     private static func parseGlyphItem(
         _ reader: inout RMBinaryReader,
         end: Int
-    ) throws -> Highlight? {
+    ) throws -> SceneItem {
         let preamble = try parsePreamble(&reader)
+        func item(_ content: SceneItem.Content?) -> SceneItem {
+            SceneItem(parent: preamble.parent, id: preamble.id, left: preamble.left,
+                      deleted: preamble.deleted, content: content)
+        }
 
         // No value means the highlight was removed — as ordinary here as an
         // erased stroke, and answered `nil` rather than thrown for that
@@ -624,13 +632,13 @@ public enum RMParser {
             guard preamble.deleted > 0, reader.offset == end else {
                 throw ParseError.malformedPage("a highlight has neither a value nor a deletion")
             }
-            return nil
+            return item(nil)
         }
         // A deleted length removes the highlight whatever follows it, as it
         // removes a stroke from the scene: the editor and the scene walk read
         // it so, and a highlight the page shows has to be one the editor can
         // erase.
-        guard preamble.deleted == 0 else { return nil }
+        guard preamble.deleted == 0 else { return item(nil) }
         // The value declares its length, and it is held to the block: what
         // follows is read inside the value and nowhere else. Its type is
         // not checked — the tablet writes `0x01`, but a highlight refused
@@ -718,13 +726,13 @@ public enum RMParser {
             argb = try? reader.readUInt32()
         }
 
-        return Highlight(
+        return item(.highlight(Highlight(
             rectangles: rectangles,
             color: PenColor(rawValue: colorID) ?? .yellow,
             argb: argb,
             text: text,
             id: SceneItemID(preamble.id)
-        )
+        )))
     }
 
     /// Step over an optional field of a value's tail when it is there and ends
@@ -766,6 +774,7 @@ public enum RMParser {
 
         enum Content {
             case stroke(Stroke)
+            case highlight(Highlight)
             case group(CrdtID)
             /// An image: the opaque key of its attachment (resolved to a
             /// file name through the `0x0E` map) and the four vertices.
@@ -972,7 +981,8 @@ public enum RMParser {
         hidden: Set<CrdtID>
     ) -> (
         strokes: [(stroke: Stroke, parent: CrdtID)],
-        images: [PlacedImageItem]
+        images: [PlacedImageItem],
+        highlights: [Highlight]
     ) {
         // The nodes taken out of the tree, by applying the records in order.
         // Only an explicit removal counts: a node nobody added is not dropped,
@@ -981,6 +991,11 @@ public enum RMParser {
         // link: the node is reached from where it is now, or not at all.
         let tree = TreeState(events)
         let removed = tree.removed
+
+        let gone = removed.union(hidden)
+        // Shared across every ask below, so the chain above a parent many
+        // unplaced items share is climbed once rather than once per item.
+        var underGoneCache: [CrdtID: Bool] = [:]
 
         let childrenOfNode = Dictionary(grouping: items.indices) { items[$0].parent }
         // The roots: nodes that hold items but are named by no group item —
@@ -992,6 +1007,7 @@ public enum RMParser {
 
         var result: [(stroke: Stroke, parent: CrdtID)] = []
         var images: [PlacedImageItem] = []
+        var highlights: [Highlight] = []
         var placed = Set<Int>()
         // A subtree that is not drawn, and whose items are nonetheless spoken
         // for: the fallback below must not resurrect a hidden layer. A node
@@ -1016,7 +1032,7 @@ public enum RMParser {
         // process. Each frame is a node, its children in chain order, and how
         // far down them the walk has got.
         func walk(from root: CrdtID) {
-            guard !removed.contains(root), !hidden.contains(root) else {
+            guard !tree.isUnder(gone, root, cache: &underGoneCache) else {
                 claimSubtree(of: root)
                 return
             }
@@ -1034,6 +1050,8 @@ public enum RMParser {
                     switch items[index].content {
                     case .stroke(let stroke):
                         result.append((stroke, frame.node))
+                    case .highlight(let highlight):
+                        highlights.append(highlight)
                     case .group(let child):
                         // A stale link: the child is drawn, if at all, from
                         // its present parent.
@@ -1074,15 +1092,13 @@ public enum RMParser {
 
         // Whatever the walk never reached — in file order. A node the records
         // moved under a removed or hidden one goes with it here too.
-        let gone = removed.union(hidden)
-        // Shared across every ask below, so the chain above a parent many
-        // unplaced items share is climbed once rather than once per item.
-        var underGoneCache: [CrdtID: Bool] = [:]
         for index in items.indices where !placed.contains(index) {
             guard items[index].deleted == 0 else { continue }
             let parent = items[index].parent
             guard !tree.isUnder(gone, parent, cache: &underGoneCache) else { continue }
             switch items[index].content {
+            case .highlight(let highlight):
+                highlights.append(highlight)
             case .stroke(let stroke):
                 result.append((stroke, parent))
             case .image(let key, let vertices):
@@ -1096,7 +1112,7 @@ public enum RMParser {
                 break
             }
         }
-        return (result, images)
+        return (result, images, highlights)
     }
 
     /// An image item as the scene walk hands it over: the attachment it

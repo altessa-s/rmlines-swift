@@ -135,12 +135,14 @@ public enum RMEditor {
         }
         var ids: Set<SceneItemID> = []
         for item in blocks.items where item.deleted == 0 && !removed.contains(item.parent) {
-            if case .stroke(let stroke) = item.content, stroke.tool?.isHighlighter == true {
+            switch item.content {
+            case .stroke(let stroke) where stroke.tool?.isHighlighter == true:
                 ids.insert(SceneItemID(item.id))
+            case .highlight:
+                ids.insert(SceneItemID(item.id))
+            default:
+                break
             }
-        }
-        for highlight in blocks.highlights {
-            if let id = highlight.id { ids.insert(id) }
         }
         return ids
     }

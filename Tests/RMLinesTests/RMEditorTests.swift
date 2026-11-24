@@ -114,7 +114,7 @@ struct RMEditorTests {
     )
     func tombstoneBeforeA108ByteBlock(type: UInt8) throws {
         let data = page(
-            block(type: type, preamble(item: 20, deleted: 1)),
+            block(type: type, versions: type == 0x05 ? (2, 2) : (1, 1), preamble(item: 20, deleted: 1)),
             // The page counters: stepped over by length, never counted.
             block(type: 0x0A, versions: (0, 1), [UInt8](repeating: 0, count: 108))
         )

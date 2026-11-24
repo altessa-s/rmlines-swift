@@ -141,7 +141,7 @@ func settingsWidthWins() throws {
 
 /// A highlight's block: the preamble, then the value with the colour, one
 /// rectangle and whatever tail the case asks for.
-private func glyph(color: UInt32, firstLast: Bool, argb: UInt32?) -> [UInt8] {
+func glyph(color: UInt32, firstLast: Bool, argb: UInt32?, parent: WriterID = (0, 11), id: WriterID = (1, 50)) -> [UInt8] {
     var rectangles = RMBinaryWriter()
     rectangles.append(varuint: 1)
     for number in [10.0, 20.0, 30.0, 40.0] { rectangles.append(double: number) }
@@ -169,8 +169,8 @@ private func glyph(color: UInt32, firstLast: Bool, argb: UInt32?) -> [UInt8] {
     }
 
     var item = RMBinaryWriter()
-    item.appendID(index: 1, (0, 11))
-    item.appendID(index: 2, (1, 50))
+    item.appendID(index: 1, parent)
+    item.appendID(index: 2, id)
     item.appendID(index: 3, (0, 0))
     item.appendID(index: 4, (0, 0))
     item.appendTag(index: 5, type: 0x4)
@@ -327,4 +327,12 @@ func sampleBallpointSpeed() throws {
     #expect(!points.isEmpty)
     #expect(points.contains { $0.speed > 0 })
     #expect(points.allSatisfy { $0.speed >= 0 && $0.speed <= 65535 && $0.speed.rounded() == $0.speed })
+}
+
+@Test func sharedMaskedEraserPage() throws {
+    let page = try samplePage("masked-eraser")
+    #expect(page.skippedBlocks == 0)
+    #expect(page.strokes.count == 2)
+    #expect(page.strokes.first?.color == .highlighterGray)
+    #expect(page.strokes.last?.tool == .maskedEraser)
 }

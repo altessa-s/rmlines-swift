@@ -31,6 +31,7 @@ public enum ParseError: Error, Sendable, Equatable {
     /// name, and lumping the two together would have the app tell a user
     /// about "an older format" it never read a version out of.
     case unsupportedVersion(Int)
+    case unsupportedBlockVersion(type: UInt8, minimum: UInt8, supported: UInt8)
     case malformedPage(String)
 }
 
@@ -279,6 +280,8 @@ extension ParseError {
         case (.unexpectedEndOfData, .unexpectedEndOfData): true
         case let (.unsupportedFormat(x), .unsupportedFormat(y)): x == y
         case let (.unsupportedVersion(x), .unsupportedVersion(y)): x == y
+        case let (.unsupportedBlockVersion(t, m, s), .unsupportedBlockVersion(u, n, v)):
+            t == u && m == n && s == v
         case let (.malformedPage(x), .malformedPage(y)): x == y
         default: false
         }

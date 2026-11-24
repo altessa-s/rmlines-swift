@@ -28,10 +28,10 @@ public enum PenColor: Int, Sendable, CaseIterable {
     /// tablet's palette names them (`HighlighterBlue = 0xFFBEEAFE`,
     /// `HighlighterOrange = 0xFFFFC38C`), and the format admits them in
     /// `tag 2` with no `argb` beside it; pages usually spell the same two
-    /// colours as `9` plus `argb`. Index 16 (`LastColor`) closes the
-    /// enumeration and is no colour at all.
+    /// colours as `9` plus `argb`.
     case highlighterBlue = 14
     case highlighterOrange = 15
+    case highlighterGray = 16
 
     // How an index is coloured belongs to the renderer: the tablet keeps
     // three palettes over one set of indexes (pen, highlighter, text
