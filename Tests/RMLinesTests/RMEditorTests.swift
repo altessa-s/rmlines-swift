@@ -312,3 +312,17 @@ struct RMEditorTests {
         print("real pages: \(files.count) files, \(checked) items erased one at a time")
     }
 }
+
+extension RMEditorTests {
+    @Test(arguments: [UInt8(4), 5, 15])
+    func missingLiveSceneValueCountsAsLoss(type: UInt8) throws {
+        let data = page(block(type: type, versions: (1, 1), preamble(item: 20, deleted: 0)))
+        #expect(try RMParser.parsePage(data).skippedBlocks == 1)
+        #expect(throws: RMEditor.EditError.incompletePage(1)) { try RMEditor.highlighterItems(in: data) }
+    }
+
+    @Test func groupNodeMustBeInsideItsValue() throws {
+        let body = preamble(item: 20, deleted: 0) + [0x6C, 1, 0, 0, 0, 2, 0x2F, 1, 11]
+        #expect(try RMParser.parsePage(page(block(type: 4, versions: (1, 1), body))).skippedBlocks == 1)
+    }
+}

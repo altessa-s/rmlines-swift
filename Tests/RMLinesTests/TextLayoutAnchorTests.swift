@@ -106,3 +106,17 @@ func endSentinelOnNoTextStaysAtTheStart() {
         )
     }
 }
+
+@Test func boundaryAnchorsBelongToAuthorZero() {
+    let start = RMParser.TextLayout.startSentinel
+    let end = RMParser.TextLayout.endSentinel
+    let place = TextAnchor(paragraph: 0, offset: 2)
+    let layout = RMParser.TextLayout(
+        origin: (0, 0),
+        placeOfCharacter: [CrdtID(author: 1, counter: start): place, CrdtID(author: 0, counter: end): place],
+        lines: ["abc"], formatOfLine: [:], faces: [:], columnWidth: nil
+    )
+    #expect(layout.anchor(of: CrdtID(author: 1, counter: start)) == place)
+    #expect(layout.anchor(of: CrdtID(author: 2, counter: end)) == nil)
+    #expect(layout.anchor(of: CrdtID(author: 0, counter: end)) == TextAnchor(paragraph: 0, offset: 4))
+}

@@ -379,3 +379,22 @@ struct RMWriterTests {
         )
     }
 }
+
+extension RMWriterTests {
+    @Test func anchorInAnEmptyFinalParagraphRoundTrips() throws {
+        var draft = sampleDraft()
+        draft.paragraphs = [.init("title"), .init("")]
+        let page = try RMParser.parsePage(RMWriter.page(draft))
+        #expect(page.strokes.last?.anchor == TextAnchor(paragraph: 1, offset: 0, originX: -464))
+    }
+}
+
+extension RMWriterTests {
+    @Test func paragraphSeparatorsUseOneCharacterCounterEach() throws {
+        var draft = sampleDraft()
+        let body = String(repeating: "x", count: DraftID.characterLimit - 2)
+        draft.paragraphs = [.init(body), .init("")]
+        let page = try RMParser.parsePage(RMWriter.page(draft))
+        #expect(page.text?.lines == [body, ""])
+    }
+}

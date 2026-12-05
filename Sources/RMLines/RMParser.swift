@@ -118,16 +118,16 @@ public enum RMParser {
     /// One pass over a page's blocks, everything gathered and nothing yet
     /// decided about what is drawn: hidden layers are in here with the rest.
     static func readBlocks(_ data: Data) throws -> ParsedBlocks {
-        var reader = RMBinaryReader(data)
+        var stream = RMBinaryReader(data)
 
-        let headerBytes = try reader.readBytes(header.utf8.count)
+        let headerBytes = try stream.readBytes(header.utf8.count)
         let headerText = String(decoding: headerBytes, as: UTF8.self)
         guard headerText == header else {
             // A page of an older generation is not a broken file, and the two
             // must not arrive as one error: the reader above leaves the page
             // out and tells the user which format it is in, and it can only
             // say that about a version it has actually read.
-            if let version = Self.version(inHeader: headerText) {
+            if let version = Self.version(inHeader: headerText), version != supportedVersion {
                 throw ParseError.unsupportedVersion(version)
             }
             throw ParseError.unsupportedFormat(String(headerText.prefix(32)))
@@ -166,15 +166,15 @@ public enum RMParser {
         var backgroundVisible = true
         var rootDocumentVisible = true
 
-        while reader.remaining >= 8 {
-            let blockLength = Int(try reader.readUInt32())
-            _ = try reader.readUInt8()               // unknown field
-            let minimumVersion = try reader.readUInt8()
-            let currentVersion = try reader.readUInt8()
-            let blockType = try reader.readUInt8()
+        while stream.remaining >= 8 {
+            let blockLength = Int(try stream.readUInt32())
+            _ = try stream.readUInt8()               // unknown field
+            let minimumVersion = try stream.readUInt8()
+            let currentVersion = try stream.readUInt8()
+            let blockType = try stream.readUInt8()
 
-            let blockEnd = reader.offset + blockLength
-            guard blockEnd <= reader.count else { throw ParseError.unexpectedEndOfData }
+            var reader = try stream.readRegion(blockLength)
+            let blockEnd = reader.count
 
             if let supported = supportedBlockVersions[blockType], minimumVersion > supported {
                 throw ParseError.unsupportedBlockVersion(type: blockType, minimum: minimumVersion, supported: supported)
@@ -186,7 +186,7 @@ public enum RMParser {
                 // drawing, but no reason to lose the whole page.
                 do {
                     let item = try parseLineItem(
-                        &reader, pointVersion: currentVersion, end: blockEnd
+                        &reader, pointVersion: currentVersion
                     )
                     if item.content == nil { deletedItems += 1 }
                     items.append(item)
@@ -217,7 +217,7 @@ public enum RMParser {
                 // named comes unhooked from the tree and its strokes fall
                 // back to file order — kept, but not where they were.
                 do {
-                    items.append(try parseGroupItem(&reader, end: blockEnd))
+                    items.append(try parseGroupItem(&reader))
                 } catch {
                     otherBlocks += 1
                     if firstFailure == nil { firstFailure = String(describing: error) }
@@ -234,7 +234,7 @@ public enum RMParser {
                 // image items name them. Unread, a page of captures comes out
                 // blank — the tablet rasterises a capture whole, and nothing
                 // of it lives anywhere else.
-                if let map = try? parseAttachmentMap(&reader, end: blockEnd) {
+                if let map = try? parseAttachmentMap(&reader) {
                     attachments.merge(map) { _, new in new }
                 } else {
                     otherBlocks += 1
@@ -245,7 +245,7 @@ public enum RMParser {
                 // picture is the whole of a captured page: counted, and
                 // its failure kept for the log, the same as a stroke's.
                 do {
-                    items.append(try parseImageItem(&reader, end: blockEnd))
+                    items.append(try parseImageItem(&reader))
                 } catch {
                     otherBlocks += 1
                     if firstFailure == nil { firstFailure = String(describing: error) }
@@ -290,7 +290,7 @@ public enum RMParser {
                 // stroke, and is not counted as a loss — only a highlight
                 // that is there and would not read is.
                 do {
-                    let item = try parseGlyphItem(&reader, end: blockEnd)
+                    let item = try parseGlyphItem(&reader)
                     if item.content == nil { deletedItems += 1 }
                     items.append(item)
                 } catch {
@@ -318,8 +318,6 @@ public enum RMParser {
                 // where stepping over it by length is all there is to do.
                 otherBlocks += 1
             }
-
-            try reader.seek(to: blockEnd)
         }
 
         return ParsedBlocks(
@@ -465,11 +463,11 @@ public enum RMParser {
                   let length = try? reader.readUInt32()
             else { break }
 
-            let valueEnd = reader.offset + Int(length)
+            guard var field = try? reader.readRegion(Int(length)) else { break }
             switch tag.index {
             case paperSizeTag where length >= 8:
-                if let width = try? reader.readUInt32(),
-                   let height = try? reader.readUInt32(),
+                if let width = try? field.readUInt32(),
+                   let height = try? field.readUInt32(),
                    width > 0, height > 0 {
                     paperSize = CGSize(width: Int(width), height: Int(height))
                 }
@@ -485,8 +483,8 @@ public enum RMParser {
                 // its own, but `+Inf` passes it and becomes a sheet of
                 // infinite size — every page of the book rendered into a
                 // MediaBox no reader will open.
-                if let width = try? reader.readFloat64(),
-                   let height = try? reader.readFloat64(),
+                if let width = try? field.readFloat64(),
+                   let height = try? field.readFloat64(),
                    width.isFinite, height.isFinite,
                    width > 0, height > 0 {
                     canvasSize = CGSize(width: width, height: height)
@@ -494,9 +492,9 @@ public enum RMParser {
             case backgroundVisibleTag, rootDocumentVisibleTag:
                 // The timestamp of the last write, then the flag — the same
                 // shape as a layer's visibility in the tree node.
-                _ = try? reader.readCrdtID(index: 1)
-                if reader.matchTag(index: 2, type: .byte1),
-                   let flag = try? reader.readUInt8() {
+                _ = try? field.readCrdtID(index: 1)
+                if field.matchTag(index: 2, type: .byte1),
+                   let flag = try? field.readUInt8() {
                     if tag.index == backgroundVisibleTag {
                         backgroundVisible = flag != 0
                     } else {
@@ -506,8 +504,6 @@ public enum RMParser {
             default:
                 break
             }
-
-            do { try reader.seek(to: valueEnd) } catch { break }
         }
         return (canvasSize ?? paperSize, backgroundVisible, rootDocumentVisible)
     }
@@ -613,8 +609,7 @@ public enum RMParser {
     /// than a promise — reserving on it hands a sixty-byte blob the keys to
     /// gigabytes.
     private static func parseGlyphItem(
-        _ reader: inout RMBinaryReader,
-        end: Int
+        _ reader: inout RMBinaryReader
     ) throws -> SceneItem {
         let preamble = try parsePreamble(&reader)
         func item(_ content: SceneItem.Content?) -> SceneItem {
@@ -628,27 +623,8 @@ public enum RMParser {
         // block ending right behind it. Every other way of coming back
         // without a highlight throws — a highlight that is there and will
         // not read is a loss, and must be counted as one.
-        guard reader.matchValue(before: end) else {
-            guard preamble.deleted > 0, reader.offset == end else {
-                throw ParseError.malformedPage("a highlight has neither a value nor a deletion")
-            }
-            return item(nil)
-        }
-        // A deleted length removes the highlight whatever follows it, as it
-        // removes a stroke from the scene: the editor and the scene walk read
-        // it so, and a highlight the page shows has to be one the editor can
-        // erase.
-        guard preamble.deleted == 0 else { return item(nil) }
-        // The value declares its length, and it is held to the block: what
-        // follows is read inside the value and nowhere else. Its type is
-        // not checked — the tablet writes `0x01`, but a highlight refused
-        // on a type byte spelled otherwise would vanish from the page for
-        // nothing the drawing needs.
-        let valueLength = Int(try reader.readUInt32())
-        let valueEnd = reader.offset + valueLength
-        guard valueEnd <= end else {
-            throw ParseError.malformedPage("a highlight's value runs past its block")
-        }
+        guard var reader = try preamble.readValue(from: &reader) else { return item(nil) }
+        let valueEnd = reader.count
         _ = try reader.readUInt8()           // value type
 
         // `start` and `length` may be absent, and their absence
@@ -665,10 +641,9 @@ public enum RMParser {
         var text: String?
         if reader.matchTag(index: 5, type: .length4) {
             let textLength = Int(try reader.readUInt32())
-            let textEnd = min(reader.offset + textLength, valueEnd)
-            let decoded = try reader.readString(upTo: textEnd)
+            var field = try reader.readRegion(min(textLength, reader.remaining))
+            let decoded = try field.readString()
             if !decoded.isEmpty { text = decoded }
-            try reader.seek(to: textEnd)
         }
 
         guard reader.matchTag(index: 6, type: .length4) else {
@@ -832,37 +807,27 @@ public enum RMParser {
             parentOf[child].map { $0 == parent } ?? true
         }
 
-        /// Whether `node` or a node above it, as the tree records place
-        /// them, is in `gone`. The answer for every node the climb passes is
-        /// written into `cache`, so a caller asking this once per item of a
-        /// page, sharing one `cache` across every ask, climbs each edge of
-        /// the tree once in all rather than once per item hanging under it —
-        /// the difference between linear and quadratic on a page many items
-        /// hang under one deep chain of layers. A cycle in the records still
-        /// ends the climb: a node seen twice in one climb has, by this path,
-        /// reached no node of `gone`, and is cached `false` with the rest of
-        /// the path behind it.
-        func isUnder(_ gone: Set<CrdtID>, _ node: CrdtID, cache: inout [CrdtID: Bool]) -> Bool {
-            var path: [CrdtID] = []
-            var seen: Set<CrdtID> = []
-            var current: CrdtID? = node
-            var answer = false
-            while let at = current {
-                if let cached = cache[at] {
-                    answer = cached
-                    break
+        /// Removals and visibility apply through both tree records and live group links.
+        func excludedNodes(in items: [SceneItem], hidden: Set<CrdtID> = []) -> Set<CrdtID> {
+            var excluded = removed.union(hidden)
+            guard !excluded.isEmpty else { return [] }
+
+            var children: [CrdtID: [CrdtID]] = [:]
+            for (child, parent) in parentOf { children[parent, default: []].append(child) }
+            for item in items where item.deleted == 0 {
+                // A tree record supersedes every group link for the same child.
+                if case .group(let child) = item.content, parentOf[child] == nil {
+                    children[item.parent, default: []].append(child)
                 }
-                guard seen.insert(at).inserted else { break }
-                if gone.contains(at) {
-                    path.append(at)
-                    answer = true
-                    break
-                }
-                path.append(at)
-                current = parentOf[at]
             }
-            for visited in path { cache[visited] = answer }
-            return answer
+
+            var pending = Array(excluded)
+            while let node = pending.popLast() {
+                for child in children[node] ?? [] where excluded.insert(child).inserted {
+                    pending.append(child)
+                }
+            }
+            return excluded
         }
     }
 
@@ -910,11 +875,10 @@ public enum RMParser {
     /// answered with `nil`: `nil` is what `orderedScene` reads as "the user
     /// deleted this", and a link the file still carries was not deleted, it
     /// was lost — along with the place of everything the group held.
-    private static func parseGroupItem(_ reader: inout RMBinaryReader, end: Int) throws -> SceneItem {
+    private static func parseGroupItem(_ reader: inout RMBinaryReader) throws -> SceneItem {
         let preamble = try parsePreamble(&reader)
         var content: SceneItem.Content?
-        if reader.matchValue(before: end) {
-            _ = try reader.readUInt32()              // value length
+        if var reader = try preamble.readValue(from: &reader) {
             let valueType = try reader.readUInt8()
             guard valueType == groupItemType else {
                 throw ParseError.malformedPage("a group item's value is of type \(valueType), not a group")
@@ -954,6 +918,13 @@ public enum RMParser {
         let id: CrdtID
         let left: CrdtID
         let deleted: UInt32
+
+        func readValue(from reader: inout RMBinaryReader) throws -> RMBinaryReader? {
+            // A deleted item may retain old value bytes. Only a live item needs a value.
+            guard deleted == 0 else { return nil }
+            try reader.expectTag(index: 6, type: .length4)
+            return try reader.readLengthPrefixedRegion()
+        }
     }
 
     static func parsePreamble(_ reader: inout RMBinaryReader) throws -> Preamble {
@@ -990,12 +961,7 @@ public enum RMParser {
         // that names a node the records have since put elsewhere is a stale
         // link: the node is reached from where it is now, or not at all.
         let tree = TreeState(events)
-        let removed = tree.removed
-
-        let gone = removed.union(hidden)
-        // Shared across every ask below, so the chain above a parent many
-        // unplaced items share is climbed once rather than once per item.
-        var underGoneCache: [CrdtID: Bool] = [:]
+        let gone = tree.excludedNodes(in: items, hidden: hidden)
 
         let childrenOfNode = Dictionary(grouping: items.indices) { items[$0].parent }
         // The roots: nodes that hold items but are named by no group item —
@@ -1009,20 +975,8 @@ public enum RMParser {
         var images: [PlacedImageItem] = []
         var highlights: [Highlight] = []
         var placed = Set<Int>()
-        // A subtree that is not drawn, and whose items are nonetheless spoken
-        // for: the fallback below must not resurrect a hidden layer. A node
-        // moved out of it is not part of it any more and is left to be
-        // reached from where it is now.
-        func claimSubtree(of node: CrdtID) {
-            var stack = childrenOfNode[node] ?? []
-            while let index = stack.popLast() {
-                guard placed.insert(index).inserted else { continue }
-                if case .group(let child) = items[index].content,
-                   tree.links(items[index].parent, to: child) {
-                    stack.append(contentsOf: childrenOfNode[child] ?? [])
-                }
-            }
-        }
+        // Several links may reach one group. Order and visit its children once.
+        var visited: Set<CrdtID> = []
 
         // Depth first with a stack of its own rather than with the call stack:
         // groups nest as deeply as a page has of them, and the depth is the
@@ -1032,10 +986,7 @@ public enum RMParser {
         // process. Each frame is a node, its children in chain order, and how
         // far down them the walk has got.
         func walk(from root: CrdtID) {
-            guard !tree.isUnder(gone, root, cache: &underGoneCache) else {
-                claimSubtree(of: root)
-                return
-            }
+            guard !gone.contains(root), visited.insert(root).inserted else { return }
             var stack: [(node: CrdtID, children: [Int], next: Int)] = [
                 (root, chainOrder(childrenOfNode[root] ?? [], items: items), 0)
             ]
@@ -1056,10 +1007,7 @@ public enum RMParser {
                         // A stale link: the child is drawn, if at all, from
                         // its present parent.
                         guard tree.links(frame.node, to: child) else { continue }
-                        guard !removed.contains(child), !hidden.contains(child) else {
-                            claimSubtree(of: child)
-                            continue
-                        }
+                        guard !gone.contains(child), visited.insert(child).inserted else { continue }
                         // The parent goes back with its place kept, and the
                         // child on top of it: that is what "depth first" is
                         // once the call stack is not doing the remembering.
@@ -1095,7 +1043,7 @@ public enum RMParser {
         for index in items.indices where !placed.contains(index) {
             guard items[index].deleted == 0 else { continue }
             let parent = items[index].parent
-            guard !tree.isUnder(gone, parent, cache: &underGoneCache) else { continue }
+            guard !gone.contains(parent) else { continue }
             switch items[index].content {
             case .highlight(let highlight):
                 highlights.append(highlight)
@@ -1129,29 +1077,26 @@ public enum RMParser {
     /// the document's index. One block declares every attachment of the page
     /// — it is a list, not a record per asset.
     private static func parseAttachmentMap(
-        _ reader: inout RMBinaryReader,
-        end: Int
+        _ reader: inout RMBinaryReader
     ) throws -> [[UInt8]: String] {
         var map: [[UInt8]: String] = [:]
         guard reader.matchTag(index: 1, type: .length4) else { return map }
-        _ = try reader.readUInt32()
-        let count = try reader.readCount()
+        var list = try reader.readLengthPrefixedRegion()
+        let count = try list.readCount()
         for _ in 0..<count {
-            guard reader.offset < end, reader.matchTag(index: 0, type: .length4) else { break }
-            let entryLength = Int(try reader.readUInt32())
-            let entryEnd = reader.offset + entryLength
-            guard entryEnd <= end else { break }
-            let key = try reader.readBytes(16)
-            if reader.matchTag(index: 1, type: .length4) {
-                _ = try reader.readUInt32()
-                if reader.matchTag(index: 1, type: .id) { _ = try reader.readBareCrdtID() }
-                if reader.matchTag(index: 2, type: .length4) {
-                    let stringLength = Int(try reader.readUInt32())
-                    let name = try reader.readString(upTo: reader.offset + stringLength)
-                    if !name.isEmpty { map[key] = name }
+            guard list.matchTag(index: 0, type: .length4) else { break }
+            let length = Int(try list.readUInt32())
+            guard var entry = try? list.readRegion(length) else { break }
+            let key = try entry.readBytes(16)
+            if entry.matchTag(index: 1, type: .length4) {
+                var name = try entry.readLengthPrefixedRegion()
+                if name.matchTag(index: 1, type: .id) { _ = try name.readBareCrdtID() }
+                if name.matchTag(index: 2, type: .length4) {
+                    var field = try name.readLengthPrefixedRegion()
+                    let file = try field.readString()
+                    if !file.isEmpty { map[key] = file }
                 }
             }
-            try reader.seek(to: entryEnd)
         }
         return map
     }
@@ -1159,13 +1104,8 @@ public enum RMParser {
     /// An image on the page (`0x0F`): the same preamble as a stroke, and a
     /// value of type 7 — the attachment's key and the four vertices
     /// `(x, y, u, v)` that place, scale, crop or turn it.
-    ///
-    /// `end` bounds the vertex list for the same reason it bounds the
-    /// highlight's rectangles: the count in front of it is the file's word,
-    /// not a measurement.
     private static func parseImageItem(
-        _ reader: inout RMBinaryReader,
-        end: Int
+        _ reader: inout RMBinaryReader
     ) throws -> SceneItem {
         let preamble = try parsePreamble(&reader)
         let tombstone = SceneItem(
@@ -1175,8 +1115,7 @@ public enum RMParser {
             deleted: preamble.deleted,
             content: nil
         )
-        guard reader.matchValue(before: end) else { return tombstone }
-        _ = try reader.readUInt32()                      // value length
+        guard var reader = try preamble.readValue(from: &reader) else { return tombstone }
         // From here on the value is there, and the tombstone is no longer an
         // honest answer: it reads as "the user erased it", and whatever goes
         // wrong below was not erased, it was lost.
@@ -1187,18 +1126,16 @@ public enum RMParser {
 
         var key: [UInt8] = []
         if reader.matchTag(index: 1, type: .length4) {
-            let length = Int(try reader.readUInt32())
-            let subEnd = reader.offset + length
-            if reader.matchTag(index: 1, type: .id) { _ = try reader.readBareCrdtID() }
-            // The key sits in a tag-2 wrapper of its own; the bare spelling
-            // is kept as a fallback all the same.
-            if reader.matchTag(index: 2, type: .length4) {
-                let keyLength = Int(try reader.readUInt32())
-                if keyLength >= 16 { key = try reader.readBytes(16) }
-            } else if subEnd - reader.offset >= 16 {
-                key = try reader.readBytes(16)
+            var field = try reader.readLengthPrefixedRegion()
+            // A bare key is arbitrary bytes, including bytes that spell a tag.
+            if field.remaining != 16, field.matchTag(index: 1, type: .id) { _ = try field.readBareCrdtID() }
+            if field.remaining != 16, field.matchTag(index: 2, type: .length4) {
+                field = try field.readLengthPrefixedRegion()
             }
-            try reader.seek(to: subEnd)
+            guard field.remaining == 16 else {
+                throw ParseError.malformedPage("an image key is \(field.remaining) bytes, not 16")
+            }
+            key = try field.readBytes(16)
         }
         _ = try? reader.readCrdtID(index: 2)
 
@@ -1207,34 +1144,23 @@ public enum RMParser {
             // The list is held to its own subblock, and the subblock to the
             // block: a count that claims more floats than the list holds is
             // refused before a float is read or a byte reserved.
-            let listLength = Int(try reader.readUInt32())
-            let listEnd = reader.offset + listLength
-            guard listEnd <= end else {
-                throw ParseError.malformedPage("an image's vertex list runs past its block")
+            var list = try reader.readLengthPrefixedRegion()
+            let floats = try list.readCount()
+            guard floats.isMultiple(of: 4) else {
+                throw ParseError.malformedPage("an image vertex has an incomplete tuple")
             }
-            let floats = try reader.readCount()
-            guard reader.offset <= listEnd, floats <= (listEnd - reader.offset) / 4 else {
-                throw ParseError.malformedPage("an image declares \(floats) vertex floats, more than its list holds")
+            guard floats == 16 else {
+                throw ParseError.malformedPage("an image has \(floats / 4) vertices, not 4")
             }
-            var values: [Double] = []
-            values.reserveCapacity(floats)
-            for _ in 0..<floats {
-                let value = Double(try reader.readFloat32())
-                // Four vertices place, scale and crop the image, and there is
-                // no placing it on three: one number that is not a number
-                // makes the whole placement unusable. Thrown rather than
-                // answered with the tombstone below — a tombstone reads as
-                // "the user erased it", and this was not erased, it was lost.
-                guard value.isFinite else {
+            for _ in 0..<4 {
+                let x = try list.readFloat32()
+                let y = try list.readFloat32()
+                let u = try list.readFloat32()
+                let v = try list.readFloat32()
+                guard x.isFinite, y.isFinite, u.isFinite, v.isFinite else {
                     throw ParseError.malformedPage("an image vertex is not a finite one")
                 }
-                values.append(value)
-            }
-            vertices = stride(from: 0, to: values.count - 3, by: 4).map { base in
-                PageImage.Vertex(
-                    x: values[base], y: values[base + 1],
-                    u: values[base + 2], v: values[base + 3]
-                )
+                vertices.append(PageImage.Vertex(x: Double(x), y: Double(y), u: Double(u), v: Double(v)))
             }
         }
 
@@ -1303,8 +1229,7 @@ public enum RMParser {
     /// alone would still leave a stroke free to claim gigabytes.
     private static func parseLineItem(
         _ reader: inout RMBinaryReader,
-        pointVersion: UInt8,
-        end: Int
+        pointVersion: UInt8
     ) throws -> SceneItem {
         // The parent is a node of the tree. For handwriting anchored to text
         // it is what shows that its coordinates are counted from the text.
@@ -1316,7 +1241,7 @@ public enum RMParser {
         // must not be treated as an error, otherwise the erased looks lost.
         // The tombstone is kept all the same — it holds its place in the
         // chain, and a later record may hang on it.
-        guard reader.matchValue(before: end) else {
+        guard var reader = try preamble.readValue(from: &reader) else {
             return SceneItem(
                 parent: parent,
                 id: preamble.id,
@@ -1325,11 +1250,7 @@ public enum RMParser {
                 content: nil
             )
         }
-        let valueLength = Int(try reader.readUInt32())
-        let valueEnd = reader.offset + valueLength
-        guard valueEnd <= end else {
-            throw ParseError.malformedPage("value length \(valueLength) runs past the block")
-        }
+        let valueEnd = reader.count
 
         let itemType = try reader.readUInt8()
         guard itemType == lineItemType else {
@@ -1369,10 +1290,11 @@ public enum RMParser {
             )
         }
 
-        var points: [StrokePoint] = []
-        points.reserveCapacity(pointsLength / size)
-        for _ in 0..<(pointsLength / size) {
-            points.append(try parsePoint(&reader, version: pointVersion))
+        // The size check above guarantees a complete record at every offset in this buffer.
+        let points = try reader.withBytes(pointsLength) { bytes in
+            try stride(from: 0, to: bytes.count, by: size).map {
+                try parsePoint(in: bytes, at: $0, version: pointVersion)
+            }
         }
 
         // The tail of the value: a timestamp, a move identifier and an
@@ -1383,26 +1305,11 @@ public enum RMParser {
         // Each looked for inside the value only. A value that stops short
         // of them ends where the next block begins, and that block's length
         // reads as a tag as well as anything: 388 spells the colour's `84 01`.
-        if reader.offset < valueEnd { _ = try? reader.skipCrdtID(index: 6) }     // timestamp
-        if reader.offset < valueEnd { _ = try? reader.skipCrdtID(index: 7) }     // move identifier
+        _ = try? reader.skipCrdtID(index: 6)     // timestamp
+        _ = try? reader.skipCrdtID(index: 7)     // move identifier
         var argb: UInt32?
-        if reader.offset < valueEnd, reader.matchTag(index: 8, type: .byte4), reader.offset + 4 <= valueEnd {
-            argb = try? reader.readUInt32()
-        }
-        // The stroke an eraser cut this one from — on a shader only, and what
-        // tells the pieces of one stroke from strokes that merely cross.
-        var sourceId: SceneItemID?
-        let beforeSource = reader.offset
-        if reader.offset < valueEnd, reader.matchTag(index: 9, type: .id),
-           let source = try? reader.readBareCrdtID(), reader.offset <= valueEnd {
-            sourceId = SceneItemID(source)
-        } else {
-            try? reader.seek(to: beforeSource)
-        }
-
-        // The rest of the tail is of no use to us — we jump to the end of the
-        // subblock.
-        try reader.seek(to: valueEnd)
+        if reader.matchTag(index: 8, type: .byte4) { argb = try? reader.readUInt32() }
+        let sourceId = (try? reader.readCrdtID(index: 9)).map(SceneItemID.init)
 
         let stroke = Stroke(
             tool: PenTool(rawValue: toolID),
@@ -1456,28 +1363,27 @@ public enum RMParser {
             switch tag.type {
             case RMBinaryReader.TagType.length4.rawValue:
                 let length = Int(try reader.readUInt32())
-                let subEnd = reader.offset + length
-                guard subEnd <= end else { return node() }
+                guard var field = try? reader.readRegion(length) else { return node() }
                 switch tag.index {
                 case anchorTag:
                     // There are two identifiers here. The first is unique to
                     // the node, while the one pointing at a character of the
                     // text is the second.
-                    _ = try? reader.readCrdtID(index: 1)
-                    anchor = try? reader.readCrdtID(index: 2)
+                    _ = try? field.readCrdtID(index: 1)
+                    anchor = try? field.readCrdtID(index: 2)
                 case anchorOriginTag:
                     // The stamped spelling: a last-write-wins record — the
                     // timestamp, then the value. This is what the tablet
                     // writes, for this field and for the three beside it; the
                     // bare spelling is read below as well. A field lost to the
                     // difference would mean a silently recomputed horizontal.
-                    _ = try? reader.readCrdtID(index: 1)
+                    _ = try? field.readCrdtID(index: 1)
                     // Left unset when it is not a place, the way the text
                     // origin is: the horizontal is optional, and a renderer
                     // without it recomputes — a renderer with a NaN draws the
                     // handwriting nowhere.
-                    if reader.matchTag(index: 2, type: .byte4),
-                       let value = try? reader.readFloat32(), value.isFinite {
+                    if field.matchTag(index: 2, type: .byte4),
+                       let value = try? field.readFloat32(), value.isFinite {
                         originX = Double(value)
                     }
                 case visibilityTag:
@@ -1486,14 +1392,14 @@ public enum RMParser {
                     // visibility, the newer wins. A layer never hidden or
                     // shown carries (0, 0); every hide and every show is an
                     // edit with a real identifier.
-                    if let stamp = try? reader.readCrdtID(index: 1) { visibilityStamp = stamp }
-                    if reader.matchTag(index: 2, type: .byte1) {
-                        visible = (try? reader.readUInt8()) != 0
+                    if let stamp = try? field.readCrdtID(index: 1),
+                       field.matchTag(index: 2, type: .byte1), let flag = try? field.readUInt8() {
+                        visibilityStamp = stamp
+                        visible = flag != 0
                     }
                 default:
                     break
                 }
-                try reader.seek(to: subEnd)
             case RMBinaryReader.TagType.byte4.rawValue:
                 if tag.index == anchorOriginTag {
                     let value = try reader.readFloat32()
@@ -1534,11 +1440,10 @@ public enum RMParser {
         /// sentinel as line zero drags every stroke anchored to it to the
         /// top of the text.
         func anchor(of anchor: CrdtID) -> TextAnchor? {
-            if let exact = placeOfCharacter[anchor] { return exact }
-            switch anchor.counter {
-            case Self.startSentinel:
+            switch (anchor.author, anchor.counter) {
+            case (0, Self.startSentinel):
                 return TextAnchor(paragraph: 0, offset: 0)
-            case Self.endSentinel:
+            case (0, Self.endSentinel):
                 // Just past the last character, the way any anchor is — and
                 // a newline, like every newline, ends its own paragraph: text
                 // ending in a Return puts the pen at the end of the paragraph
@@ -1553,7 +1458,7 @@ public enum RMParser {
                 }
                 let paragraph = lines[last].isEmpty && last > 0 ? last - 1 : last
                 return TextAnchor(paragraph: paragraph, offset: lines[paragraph].unicodeScalars.count + 1)
-            default: return nil
+            default: return placeOfCharacter[anchor]
             }
         }
 
@@ -1605,8 +1510,9 @@ public enum RMParser {
         /// How many identifiers the record covers: the characters it carries,
         /// the ones it deleted, or the single one of a marker.
         var span: UInt64 {
+            if deleted != 0 { return UInt64(deleted) }
             if marker != nil { return 1 }
-            return text.isEmpty ? UInt64(deleted) : UInt64(text.unicodeScalars.count)
+            return UInt64(text.unicodeScalars.count)
         }
     }
 
@@ -1645,12 +1551,10 @@ public enum RMParser {
 
             if tag.index == textItemsTag {
                 // Two lists live side by side in here: the text itself and
-                // the styles of its paragraphs. The reader is handed the same
-                // window twice — the items parser stops where its own list
-                // ends, and the styles begin right after it.
-                var forItems = reader
-                items = (try? parseTextItems(&forItems, end: subEnd)) ?? []
-                styles = (try? parseParagraphStyles(&forItems, end: subEnd)) ?? []
+                // the styles of its paragraphs. Each consumes its whole container.
+                var forItems = try reader.readRegion(length)
+                items = (try? parseTextItems(&forItems)) ?? []
+                styles = (try? parseParagraphStyles(&forItems)) ?? []
             } else if tag.index == textPositionTag, length >= 16 {
                 let x = try reader.readFloat64()
                 let y = try reader.readFloat64()
@@ -1729,42 +1633,30 @@ public enum RMParser {
     /// records are short: the key written bare, then the timestamp of the
     /// last write, then the style itself in a sub-block.
     private static func parseParagraphStyles(
-        _ reader: inout RMBinaryReader,
-        end: Int
+        _ reader: inout RMBinaryReader
     ) throws -> [(key: CrdtID, format: ParagraphFormat)] {
-        guard reader.matchTag(index: 2, type: .length4) else { return [] }
-        _ = try reader.readUInt32()
-        guard reader.matchTag(index: 1, type: .length4) else { return [] }
-        let listLength = Int(try reader.readUInt32())
-        let listEnd = min(reader.offset + listLength, end)
-        let count = try reader.readCount()
+        var list = try readTextList(index: 2, from: &reader)
+        let count = try list.readCount()
 
         var styles: [(key: CrdtID, format: ParagraphFormat)] = []
         for _ in 0..<count {
-            guard reader.offset < listEnd else { break }
-            let key = try reader.readBareCrdtID()
-            // The timestamp of the last write. Kept only to step over it: with
-            // one writer there is nothing to resolve.
-            _ = try? reader.readCrdtID(index: 1)
-            guard reader.matchTag(index: 2, type: .length4) else { break }
-            let valueLength = Int(try reader.readUInt32())
-            let valueEnd = reader.offset + valueLength
-            guard valueEnd <= listEnd else { break }
-            if reader.matchTag(index: 1, type: .byte1) {
-                let raw = try reader.readUInt8()
-                // The value goes on past the first field, and reading only
-                // the first would run two different presentations together: an
-                // emphasised paragraph and a subheading both carry `3`, and
-                // apart they are told only by these.
+            guard list.remaining > 0 else { break }
+            let key = try list.readBareCrdtID()
+            _ = try? list.readCrdtID(index: 1)
+            guard list.matchTag(index: 2, type: .length4) else { break }
+            let length = Int(try list.readUInt32())
+            guard var value = try? list.readRegion(length) else { break }
+            if value.matchTag(index: 1, type: .byte1) {
+                let raw = try value.readUInt8()
                 var hasFurtherFields = false
                 var second: UInt8?
                 var third: UInt32?
-                if reader.matchTag(index: 2, type: .byte1) {
-                    second = try reader.readUInt8()
+                if value.matchTag(index: 2, type: .byte1) {
+                    second = try value.readUInt8()
                     hasFurtherFields = true
                 }
-                if reader.matchTag(index: 3, type: .byte4) {
-                    third = try reader.readUInt32()
+                if value.matchTag(index: 3, type: .byte4) {
+                    third = try value.readUInt32()
                     hasFurtherFields = true
                 }
                 // Stored as a pair, not interpreted field-by-field: telling
@@ -1795,47 +1687,45 @@ public enum RMParser {
                     RMLinesLog.debug("render: unknown paragraph style \(raw)")
                 }
             }
-            try reader.seek(to: valueEnd)
         }
         return styles
     }
 
-    /// The text items lie in a nested list: a container, a list, a counter
-    /// and then one record per item.
-    private static func parseTextItems(
-        _ reader: inout RMBinaryReader,
-        end: Int
-    ) throws -> [TextItem] {
-        guard reader.matchTag(index: 1, type: .length4) else { return [] }
-        _ = try reader.readUInt32()
-        guard reader.matchTag(index: 1, type: .length4) else { return [] }
-        let listLength = Int(try reader.readUInt32())
-        let listEnd = min(reader.offset + listLength, end)
-        let count = try reader.readCount()
+    /// The container can have trailing fields. Its declared end locates the next list
+    /// even if decoding a row fails or a future version adds more fields.
+    private static func readTextList(index: Int, from reader: inout RMBinaryReader) throws -> RMBinaryReader {
+        try reader.expectTag(index: index, type: .length4)
+        var container = try reader.readLengthPrefixedRegion()
+        try container.expectTag(index: 1, type: .length4)
+        return try container.readLengthPrefixedRegion()
+    }
+
+    private static func parseTextItems(_ reader: inout RMBinaryReader) throws -> [TextItem] {
+        var list = try readTextList(index: 1, from: &reader)
+        let count = try list.readCount()
 
         var items: [TextItem] = []
         for _ in 0..<count {
-            guard reader.offset < listEnd, reader.matchTag(index: 0, type: .length4) else { break }
-            let itemLength = Int(try reader.readUInt32())
-            let itemEnd = reader.offset + itemLength
-            guard itemEnd <= listEnd else { break }
+            guard list.matchTag(index: 0, type: .length4) else { break }
+            let length = Int(try list.readUInt32())
+            guard var item = try? list.readRegion(length) else { break }
 
-            let id = try reader.readCrdtID(index: 2)
-            let left = try reader.readCrdtID(index: 3)
-            let right = try reader.readCrdtID(index: 4)
-            try reader.expectTag(index: 5, type: .byte4)
-            let deletedLength = try reader.readUInt32()
+            let id = try item.readCrdtID(index: 2)
+            let left = try item.readCrdtID(index: 3)
+            let right = try item.readCrdtID(index: 4)
+            try item.expectTag(index: 5, type: .byte4)
+            let deletedLength = try item.readUInt32()
 
             var text = ""
             var marker: UInt32?
-            if reader.matchTag(index: 6, type: .length4) {
-                let valueLength = Int(try reader.readUInt32())
+            if item.matchTag(index: 6, type: .length4) {
+                let valueLength = Int(try item.readUInt32())
                 // Held to the record: a value that claims more than its record
                 // holds would otherwise read the next record's bytes as its
                 // own — and a marker found there would quietly turn this
                 // record's text into nothing.
-                let valueEnd = min(reader.offset + valueLength, itemEnd)
-                text = try reader.readString(upTo: valueEnd)
+                var value = try item.readRegion(min(valueLength, item.remaining))
+                text = try value.readString()
                 // A record whose value goes on past the string is not text but
                 // markup: the value carries a field an ordinary record has not
                 // got, and that field says what the record marks. Bold and
@@ -1846,13 +1736,9 @@ public enum RMParser {
                 // spells its address there, and an image in the flow its key,
                 // and read as text either would land on the page as letters.
                 // The tablet writes the field only when it is not nought.
-                if reader.offset < valueEnd,
-                   reader.matchTag(index: markerTag, type: .byte4),
-                   reader.offset + 4 <= valueEnd {
-                    let code = try reader.readUInt32()
+                if value.matchTag(index: markerTag, type: .byte4), let code = try? value.readUInt32() {
                     if code != 0 { marker = code }
                 }
-                try reader.seek(to: valueEnd)
             }
 
             items.append(
@@ -1865,7 +1751,6 @@ public enum RMParser {
                     marker: marker
                 )
             )
-            try reader.seek(to: itemEnd)
         }
         return items
     }
@@ -1897,7 +1782,7 @@ public enum RMParser {
         // grow it while the file does give it an identifier.
         var scalars = 0
 
-        for item in inDocumentOrder(items) {
+        for item in inDocumentOrder(items) where item.deleted == 0 {
             if let mark = item.marker {
                 switch mark {
                 case 1: face.bold = true
@@ -1913,8 +1798,6 @@ public enum RMParser {
                     // An image in the flow is one character of the text — the
                     // object replacement character — and takes its place in
                     // the paragraph, so the offsets after it are the tablet's.
-                    // A deleted one is no character at all.
-                    guard item.deleted == 0 else { break }
                     let paragraph = lines.count - 1
                     lines[paragraph].unicodeScalars.append(objectReplacement)
                     marks[marks.count - 1].append(face)
@@ -1924,6 +1807,10 @@ public enum RMParser {
                     RMLinesLog.debug("render: unknown text mark \(mark)")
                 }
                 continue
+            }
+            // An empty final paragraph still has a record ID for handwriting to name.
+            if item.text.isEmpty, item.id != CrdtID(author: 0, counter: 0) {
+                placeOfCharacter[item.id] = TextAnchor(paragraph: lines.count - 1, offset: scalars)
             }
             // By Unicode scalars, not by graphemes: the file numbers
             // characters as scalars. On NFC Latin and Cyrillic the two
@@ -2137,11 +2024,16 @@ public enum RMParser {
     /// and direction and pressure as bytes, in the order speed, width,
     /// direction, pressure.
     private static func parsePoint(
-        _ reader: inout RMBinaryReader,
+        in bytes: UnsafeRawBufferPointer,
+        at start: Int,
         version: UInt8
     ) throws -> StrokePoint {
-        let x = try reader.readFloat32()
-        let y = try reader.readFloat32()
+        func float(at offset: Int) -> Float {
+            let bits = bytes.loadUnaligned(fromByteOffset: start + offset, as: UInt32.self)
+            return Float(bitPattern: UInt32(littleEndian: bits))
+        }
+        let x = float(at: 0)
+        let y = float(at: 4)
         // A coordinate that is not a number is not a coordinate. It travels
         // through `CGRect` and `CGPath` without a complaint of any kind and
         // comes out in the sheet's own size, where a NaN width is a PDF no
@@ -2158,10 +2050,9 @@ public enum RMParser {
         if version == 1 {
             // Speed is scaled as the width is, by analogy: the version-one
             // speed unit is not known.
-            let speed = try reader.readFloat32() * 4
-            _ = try reader.readFloat32()                     // direction
-            let width = try reader.readFloat32() * 4
-            let pressure = try reader.readFloat32() * 255
+            let speed = float(at: 8) * 4
+            let width = float(at: 16) * 4
+            let pressure = float(at: 20) * 255
             // The same door for the width and the pressure: a NaN here is a
             // NaN pen, and it travels as far as a NaN coordinate does. Checked
             // after the scaling, because a finite float near the top overflows
@@ -2179,10 +2070,9 @@ public enum RMParser {
             )
         }
 
-        let speed = Float(try reader.readUInt16())
-        let width = Float(try reader.readUInt16())
-        _ = try reader.readUInt8()                            // direction
-        let pressure = Float(try reader.readUInt8())
+        let speed = Float(UInt16(littleEndian: bytes.loadUnaligned(fromByteOffset: start + 8, as: UInt16.self)))
+        let width = Float(UInt16(littleEndian: bytes.loadUnaligned(fromByteOffset: start + 10, as: UInt16.self)))
+        let pressure = Float(bytes[start + 13])
         return StrokePoint(x: x, y: y, width: width, pressure: pressure, speed: speed)
     }
 }

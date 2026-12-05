@@ -141,7 +141,9 @@ func settingsWidthWins() throws {
 
 /// A highlight's block: the preamble, then the value with the colour, one
 /// rectangle and whatever tail the case asks for.
-func glyph(color: UInt32, firstLast: Bool, argb: UInt32?, parent: WriterID = (0, 11), id: WriterID = (1, 50)) -> [UInt8] {
+func glyph(
+    color: UInt32, firstLast: Bool, argb: UInt32?, parent: WriterID = (0, 11), id: WriterID = (1, 50)
+) -> [UInt8] {
     var rectangles = RMBinaryWriter()
     rectangles.append(varuint: 1)
     for number in [10.0, 20.0, 30.0, 40.0] { rectangles.append(double: number) }
@@ -335,4 +337,24 @@ func sampleBallpointSpeed() throws {
     #expect(page.strokes.count == 2)
     #expect(page.strokes.first?.color == .highlighterGray)
     #expect(page.strokes.last?.tool == .maskedEraser)
+}
+
+@Test func checkboxRequiresAnExistingLine() {
+    let text = TextBlock(originX: 0, originY: 0, lines: ["one"],
+                         formats: [-1: .init(style: .checkbox), 1: .init(style: .checkboxChecked)])
+    #expect(text.checkboxState(ofLine: -1) == nil)
+    #expect(text.checkboxState(ofLine: 1) == nil)
+}
+
+@Test func deletedTextAndFaceMarksOnlyOccupyTheirIdentifiers() throws {
+    let records = [
+        Record(id: (1, 45), left: (1, 29), text: "z"),
+        Record(id: (1, 11), left: (1, 10), text: "a"),
+        Record(id: (1, 30), left: (1, 44), text: "b"),
+        Record(id: (1, 40), left: (1, 11), text: "old", deleted: 5),
+        Record(id: (1, 10), left: (0, 0), text: "", code: 1, deleted: 1),
+    ]
+    let text = try #require(try RMParser.parsePage(page(rootText(records))).text)
+    #expect(text.lines == ["abz"])
+    #expect(text.faces.isEmpty)
 }

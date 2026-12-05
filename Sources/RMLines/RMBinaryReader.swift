@@ -76,6 +76,25 @@ struct RMBinaryReader {
         return [UInt8](data[start..<(start + length)])
     }
 
+    mutating func withBytes<T>(_ length: Int, _ body: (UnsafeRawBufferPointer) throws -> T) throws -> T {
+        let start = try advance(by: length) - base
+        return try data.withUnsafeBytes { bytes in
+            try body(UnsafeRawBufferPointer(rebasing: bytes[start..<(start + length)]))
+        }
+    }
+
+    /// The parent advances past the whole field, including any extension bytes.
+    /// A child shares the storage but can only seek and read within that field.
+    mutating func readRegion(_ length: Int) throws -> RMBinaryReader {
+        let start = try advance(by: length)
+        return RMBinaryReader(data[start..<(start + length)])
+    }
+
+    mutating func readLengthPrefixedRegion() throws -> RMBinaryReader {
+        let length = Int(try readUInt32())
+        return try readRegion(length)
+    }
+
     /// Claims `length` bytes and answers where they begin in `data`, so that
     /// a number is read out of the bytes where they lie: a point costs four
     /// to six of these reads, and an array per read would be an allocation
@@ -94,17 +113,13 @@ struct RMBinaryReader {
         return data[base + offset]
     }
 
-    mutating func readUInt16() throws -> UInt16 {
-        let start = try advance(by: 2)
-        return UInt16(data[start]) | UInt16(data[start + 1]) << 8
+    private mutating func readInteger<T: FixedWidthInteger>(_ type: T.Type) throws -> T {
+        // Wire fields may start at any byte.
+        try withBytes(MemoryLayout<T>.size) { T(littleEndian: $0.loadUnaligned(as: type)) }
     }
 
     mutating func readUInt32() throws -> UInt32 {
-        let start = try advance(by: 4)
-        return UInt32(data[start])
-            | UInt32(data[start + 1]) << 8
-            | UInt32(data[start + 2]) << 16
-            | UInt32(data[start + 3]) << 24
+        try readInteger(UInt32.self)
     }
 
     mutating func readFloat32() throws -> Float {
@@ -112,12 +127,7 @@ struct RMBinaryReader {
     }
 
     mutating func readFloat64() throws -> Double {
-        let start = try advance(by: 8)
-        var pattern: UInt64 = 0
-        for index in 0..<8 {
-            pattern |= UInt64(data[start + index]) << (8 * UInt64(index))
-        }
-        return Double(bitPattern: pattern)
+        Double(bitPattern: try readInteger(UInt64.self))
     }
 
     /// A variable-length integer: 7 bits per byte, the top bit meaning "more
@@ -166,21 +176,16 @@ struct RMBinaryReader {
     /// attachment's file name — and three copies of this are three chances to
     /// get that wrong in one of them.
     ///
-    /// `end` bounds the read. The length in front of the bytes is the file's
-    /// word and not a measurement, so it is clamped to what the field it sits
-    /// in can actually hold: a short or padded field then cannot shift
-    /// whatever is read after it. Nothing left to read is an empty string and
-    /// not an error — an empty record is how the format fences a bold stretch.
-    ///
-    /// The position is left where the bytes ended. Callers that own a field
-    /// seek to its end afterwards.
-    mutating func readString(upTo end: Int) throws -> String {
-        guard offset < end else { return "" }
+    /// The reader covers the string's field. A short field supplies as many
+    /// bytes as it holds, and an empty record can still carry a formatting mark.
+    mutating func readString() throws -> String {
+        guard remaining > 0 else { return "" }
         let byteCount = try readCount()
-        guard offset < end else { return "" }
+        guard remaining > 0 else { return "" }
         _ = try readUInt8()                      // encoding marker
-        let available = max(0, min(byteCount, end - offset))
-        return String(decoding: try readBytes(available), as: UTF8.self)
+        let available = min(byteCount, remaining)
+        let start = try advance(by: available)
+        return String(decoding: data[start..<(start + available)], as: UTF8.self)
     }
 
     /// A tag: a varuint whose upper bits are the field index and lower bits

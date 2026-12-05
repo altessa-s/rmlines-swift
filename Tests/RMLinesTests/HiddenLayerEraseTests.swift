@@ -330,3 +330,35 @@ extension HiddenLayerEraseTests {
         #expect(try RMParser.parsePage(page(writerBlock(0xFE, minVersion: 42, []))).skippedBlocks == 1)
     }
 }
+
+extension HiddenLayerEraseTests {
+    @Test func removalFollowsBothTreeRecordsAndGroupLinks() throws {
+        let moved: WriterID = (1, 41)
+        let nested: WriterID = (1, 51)
+        let data = page(
+            layer(hidden, hidden: false, link: (1, 22)),
+            link(moved, under: shown, item: (1, 42)),
+            reinsertion(of: moved, under: hidden),
+            link(nested, under: moved, item: (1, 52)),
+            removal(of: hidden),
+            stroke((1, 31), parent: nested, tool: .highlighter2)
+        )
+        #expect(try RMEditor.highlighterItems(in: data).isEmpty)
+        #expect(try RMParser.parsePage(data).strokes.isEmpty)
+    }
+
+    @Test func incompleteVisibilityEditKeepsThePreviousState() throws {
+        var edit = RMBinaryWriter()
+        edit.appendID(index: 1, hidden)
+        var field = RMBinaryWriter()
+        field.appendID(index: 1, (1, 100))
+        field.appendTag(index: 2, type: 1)
+        edit.appendBlock(index: 3, field.bytes)
+        let data = page(
+            layer(hidden, hidden: true, link: (1, 22)),
+            writerBlock(2, edit.bytes),
+            stroke((1, 31), parent: hidden, tool: .fineliner2)
+        )
+        #expect(try RMParser.parsePage(data).strokes.isEmpty)
+    }
+}
