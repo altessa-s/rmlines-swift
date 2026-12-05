@@ -26,7 +26,7 @@ installs and nowhere at all until it does (see [Diagnostics](#diagnostics)): kno
 this testable against a corpus of files and nothing else.
 
 CoreGraphics is the one platform type in the public API — `CGRect` on a highlight, `CGSize` on the sheet — and it is what pins the package to Apple
-platforms, alongside the `.macOS(.v15)` the manifest declares. That is a deliberate trade: the alternative is a pair of geometry types every consumer
+platforms, alongside the `.macOS(.v15)` and `.iOS(.v18)` the manifest declares. That is a deliberate trade: the alternative is a pair of geometry types every consumer
 would convert at the boundary. Off Apple platforms, use [rmlines-lib](https://github.com/altessa-s/rmlines-lib).
 
 ## Design
@@ -68,15 +68,16 @@ let page = try RMParser.parsePage(data)
 // page.strokes, page.text, page.highlights, page.images
 ```
 
-`parsePage` throws three of the four:
+`parsePage` throws four of the five:
 
 | Error | When |
 |---|---|
 | `ParseError.unsupportedVersion` | A `.rm` whose header names a generation this reader does not read. |
 | `ParseError.unsupportedFormat` | Bytes that do not begin as a page at all. The first of them travel with the error. |
+| `ParseError.unsupportedBlockVersion` | A block whose `min_version` is above the highest this reader knows for its type (the firmware aborts the parse the same way). The whole page is refused, not one block. |
 | `ParseError.unexpectedEndOfData` | The stream is shorter than a header, or a block declares a length past the end of the file. A field that fails inside a block costs only that block, and fewer than eight bytes left over after the last block are ignored. A broken list of text items or paragraph styles is the exception: it is dropped uncounted, and the text comes back without those records or styles. |
 
-The fourth, `ParseError.malformedPage`, is what the individual block parsers raise — a length past the block, a NaN coordinate, a count too large for
+The fifth, `ParseError.malformedPage`, is what the individual block parsers raise — a length past the block, a NaN coordinate, a count too large for
 the machine — and it does not reach the caller. A page is not lost for one stroke it could not read: the block is stepped over, the loss is added to
 `RMPage.skippedBlocks`, and an `error` line goes to the diagnostics sink. `ParseRecoveryTests` is where that is written down.
 
@@ -186,7 +187,7 @@ Two levels, not five: a piece of the page was lost (`error`), or the format held
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/altessa-s/rmlines-swift.git", from: "1.0.0"),
+    .package(url: "https://github.com/altessa-s/rmlines-swift.git", from: "1.0.3"),
 ],
 targets: [
     .target(
@@ -226,7 +227,8 @@ Scripts/build-xcframework.sh ../some-app/Frameworks # and install it there too
 
 `Package.swift` is the real project; `project.yml` beside it declares the same sources once more as a framework target, because SwiftPM cannot produce
 a framework — archiving its library product leaves a bare `.o`. The script generates that project with XcodeGen, archives it for macOS (arm64 and
-x86_64), checks that what came out is a dynamic framework and that both slices are in it, and wraps it. Both checks are there because either failure
+x86_64), iOS (arm64) and the iOS Simulator (arm64 and x86_64), checks that what came out is a dynamic framework and that every expected slice is in it,
+and wraps them into one xcframework. Both checks are there because either failure
 is silent until it reaches a consumer: a static framework is refused by Xcode's copy phase, and a single-slice one fails the release link of a
 universal app.
 
