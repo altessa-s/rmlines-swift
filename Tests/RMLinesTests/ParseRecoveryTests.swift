@@ -96,7 +96,7 @@ func anUnreadableStrokeIsCounted() throws {
 // parses the same bytes to check that the loss reaches the sink, and the sink
 // is process-wide, so that half of the test has to live in the serialised
 // suite and cannot be here.
-func pageWithOneImage() throws -> Data {
+func pageWithOneImage(key: [UInt8] = Array(0..<16)) throws -> Data {
     try RMWriter.page(
         RMPageDraft(
             author: UUID(),
@@ -106,7 +106,7 @@ func pageWithOneImage() throws -> Data {
             images: [
                 RMPageDraft.Image(
                     file: "0a418e1a-1111-4222-8333-444455556666.png",
-                    key: Array(0 ..< 16),
+                    key: key,
                     x: -60,
                     y: 200,
                     width: 120,
@@ -387,7 +387,7 @@ func deepChainWithManyUnplacedStrokesDoesNotHang() throws {
     // climbs the chain anew for every stroke, not a slow machine.
     #expect(
         elapsed < 5,
-        "\(strokeCount) strokes under a chain \(depth) deep took \(elapsed)s — isUnder has gone quadratic"
+        "\(strokeCount) strokes under a chain \(depth) deep took \(elapsed)s — the ancestor walk has gone quadratic"
     )
 }
 
@@ -416,4 +416,75 @@ func itemsUnderACyclicChainAreDrawn() throws {
 
     let page = try RMParser.parsePage(Data(bytes))
     #expect(page.strokes.count == 1, "the cycle reaches no removed or hidden node, so the stroke stands")
+}
+
+@Test func sceneInfoSizeMustFitInsideTheBlock() throws {
+    var info = RMBinaryWriter()
+    info.appendTag(index: 5, type: 0xC)
+    info.append(uint32: 8)
+    info.append(uint32: 800)
+    let bytes = Array(RMParser.header.utf8) + writerBlock(13, info.bytes) + writerBlock(10, [0])
+    #expect(try RMParser.parsePage(Data(bytes)).paperSize == nil)
+}
+
+@Test func imageKeyAndVerticesMustFitTheirFields() throws {
+    let original = [UInt8](try pageWithOneImage())
+    let item = try #require(payloadRange(ofBlockType: 15, in: original))
+    let key = try #require(find([0x2C, 16, 0, 0, 0] + Array(0..<16), in: original, within: item))
+    let value = try #require(find([0x07, 0x1C], in: original, within: item))
+    let list = try #require(find([0x3C, 65, 0, 0, 0, 16], in: original, within: item))
+
+    for field in ["value", "key", "vertices"] {
+        var bytes = original
+        switch field {
+        case "value": bytes[value - 4] = 1
+        case "key": bytes[key + 1] = 17
+        default:
+            // Room for a seventeenth float, but no complete fifth vertex.
+            bytes[list + 1] += 4
+            bytes[list + 5] += 1
+        }
+        let parsed = try RMParser.parsePage(Data(bytes))
+        #expect(parsed.images.isEmpty, "\(field)")
+        #expect(parsed.skippedBlocks == 1, "\(field)")
+    }
+}
+
+@Test func attachmentNameStaysInsideItsMapField() throws {
+    var bytes = [UInt8](try pageWithOneImage())
+    let map = try #require(payloadRange(ofBlockType: 14, in: bytes))
+    let key = try #require(find(Array(0..<16) + [0x1C], in: bytes, within: map))
+    bytes[key + 17] = 0
+    #expect(try RMParser.parsePage(Data(bytes)).images.isEmpty)
+}
+
+@Test(arguments: [UInt8(0x1F), 0x2C])
+func bareImageKeyMayBeginWithATag(firstByte: UInt8) throws {
+    var key = Array(UInt8(0)..<16)
+    key[0] = firstByte
+    let original = [UInt8](try pageWithOneImage(key: key))
+    let item = try #require(payloadRange(ofBlockType: 15, in: original))
+    var reader = RMBinaryReader(Data(original[item]))
+    _ = try RMParser.parsePreamble(&reader)
+    let preambleLength = reader.offset
+    try reader.expectTag(index: 6, type: .length4)
+    _ = try reader.readUInt32()
+    let type = try reader.readUInt8()
+    try reader.expectTag(index: 1, type: .length4)
+    let length = Int(try reader.readUInt32())
+    try reader.seek(to: reader.offset + length)
+
+    var value = RMBinaryWriter()
+    value.append(type)
+    value.appendBlock(index: 1, key)
+    value.append(contentsOf: try reader.readBytes(reader.remaining))
+    var body = RMBinaryWriter()
+    body.append(contentsOf: Array(original[item].prefix(preambleLength)))
+    body.appendBlock(index: 6, value.bytes)
+    var bytes = original
+    bytes.replaceSubrange((item.lowerBound - 8)..<item.upperBound,
+                          with: writerBlock(15, minVersion: 2, currentVersion: 2, body.bytes))
+    let parsed = try RMParser.parsePage(Data(bytes))
+    #expect(parsed.images.count == 1)
+    #expect(parsed.skippedBlocks == 0)
 }

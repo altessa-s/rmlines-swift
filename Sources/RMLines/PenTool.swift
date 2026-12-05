@@ -28,6 +28,7 @@ public enum PenTool: Int, Sendable, CaseIterable {
     case fineliner2 = 17
     case highlighter2 = 18
     case caligraphy = 21
+    case maskedEraser = 22
     case shader = 23
 
     // How a tool draws — how it blends over what is already drawn, and
@@ -39,7 +40,7 @@ public enum PenTool: Int, Sendable, CaseIterable {
     /// and drawing them covers the page in lines exactly where the user was
     /// erasing.
     public var isEraser: Bool {
-        self == .eraser || self == .eraserArea
+        self == .eraser || self == .maskedEraser || self == .eraserArea
     }
 
     /// The marker, whose band says something about what lies under it.

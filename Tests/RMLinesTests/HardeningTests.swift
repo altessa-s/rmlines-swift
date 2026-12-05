@@ -162,7 +162,8 @@ func aNaNSpeedReadsAsNought() throws {
 /// given.
 private func rootText(
     _ records: [(id: WriterID, left: WriterID, text: String)],
-    styles: [(key: WriterID, raw: UInt8)] = []
+    styles: [(key: WriterID, raw: UInt8)] = [],
+    itemContainerPadding: [UInt8] = []
 ) -> [UInt8] {
     var list = RMBinaryWriter()
     list.append(varuint: UInt64(records.count))
@@ -180,6 +181,7 @@ private func rootText(
     }
     var inner = RMBinaryWriter()
     inner.appendBlock(index: 1, list.bytes)
+    inner.append(contentsOf: itemContainerPadding)
 
     var styleList = RMBinaryWriter()
     styleList.append(varuint: UInt64(styles.count))
@@ -264,4 +266,12 @@ func aNaNOriginIsLeftUnset() throws {
         #expect(stroke.anchor?.paragraph == 0 && stroke.anchor?.offset == 2, "\(spelled)")
         #expect(stroke.anchor?.originX == nil, "\(spelled)")
     }
+}
+
+@Test func stylesFollowTheWholeItemContainer() throws {
+    let content = rootText([((1, 20), (0, 0), "title")],
+                           styles: [((0, 0), ParagraphStyle.heading.rawValue)], itemContainerPadding: [0])
+    let text = try #require(try RMParser.parsePage(page(content)).text)
+    #expect(text.lines == ["title"])
+    #expect(text.formats[0]?.style == .heading)
 }

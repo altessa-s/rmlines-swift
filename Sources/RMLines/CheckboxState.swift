@@ -51,7 +51,8 @@ extension TextBlock {
     /// themselves are read: partial when anything under the item is ticked,
     /// unticked when nothing is.
     public func checkboxState(ofLine line: Int) -> CheckboxState? {
-        guard let format = formats[line], format.style?.listFamily == .checkbox else { return nil }
+        guard lines.indices.contains(line), let format = formats[line],
+              format.style?.listFamily == .checkbox else { return nil }
         if format.isTicked { return .ticked }
         if format.hasTickedNestedItems { return .partial }
 

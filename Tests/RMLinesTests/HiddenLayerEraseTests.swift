@@ -294,3 +294,71 @@ struct HiddenLayerEraseTests {
         #expect(try RMEditor.highlighterItems(in: data) == Set(drawn.highlights.compactMap(\.id)))
     }
 }
+
+extension HiddenLayerEraseTests {
+    @Test func glyphsFollowTheirLayer() throws {
+        let removed: WriterID = (1, 41)
+        let ghost: WriterID = (1, 51)
+        let data = page(
+            layer(shown, hidden: false, link: (1, 12)),
+            layer(hidden, hidden: true, link: (1, 22)),
+            removal(of: removed),
+            reinsertion(of: ghost, under: removed),
+            glyph(color: 16, firstLast: true, argb: nil, parent: hidden, id: (1, 30)),
+            glyph(color: 16, firstLast: true, argb: nil, parent: shown, id: (1, 31)),
+            glyph(color: 16, firstLast: true, argb: nil, parent: ghost, id: (1, 32))
+        )
+        let shownID = SceneItemID(author: 1, counter: 31)
+        let parsed = try RMParser.parsePage(data)
+        #expect(parsed.highlights.map(\.id) == [shownID])
+        #expect(parsed.highlights.first?.color == .highlighterGray)
+        let ids = try RMEditor.highlighterItems(in: data)
+        #expect(ids == [shownID, SceneItemID(author: 1, counter: 30)])
+        #expect(try RMEditor.highlighterItems(in: RMEditor.erasing(ids, in: data)).isEmpty)
+    }
+
+    @Test func blockVersionAndToolParity() throws {
+        var line = stroke((1, 31), parent: shown, tool: .maskedEraser)
+        #expect(PenTool.maskedEraser.rawValue == 22)
+        #expect(PenColor.highlighterGray.rawValue == 16)
+        #expect(try RMParser.parsePage(page(line)).strokes.first?.tool?.isEraser == true)
+        line[5] = 3
+        line[6] = 3
+        let error = ParseError.unsupportedBlockVersion(type: 5, minimum: 3, supported: 2)
+        #expect(throws: error) { try RMParser.parsePage(page(line)) }
+        #expect(throws: error) { try RMEditor.highlighterItems(in: page(line)) }
+        #expect(try RMParser.parsePage(page(writerBlock(0xFE, minVersion: 42, []))).skippedBlocks == 1)
+    }
+}
+
+extension HiddenLayerEraseTests {
+    @Test func removalFollowsBothTreeRecordsAndGroupLinks() throws {
+        let moved: WriterID = (1, 41)
+        let nested: WriterID = (1, 51)
+        let data = page(
+            layer(hidden, hidden: false, link: (1, 22)),
+            link(moved, under: shown, item: (1, 42)),
+            reinsertion(of: moved, under: hidden),
+            link(nested, under: moved, item: (1, 52)),
+            removal(of: hidden),
+            stroke((1, 31), parent: nested, tool: .highlighter2)
+        )
+        #expect(try RMEditor.highlighterItems(in: data).isEmpty)
+        #expect(try RMParser.parsePage(data).strokes.isEmpty)
+    }
+
+    @Test func incompleteVisibilityEditKeepsThePreviousState() throws {
+        var edit = RMBinaryWriter()
+        edit.appendID(index: 1, hidden)
+        var field = RMBinaryWriter()
+        field.appendID(index: 1, (1, 100))
+        field.appendTag(index: 2, type: 1)
+        edit.appendBlock(index: 3, field.bytes)
+        let data = page(
+            layer(hidden, hidden: true, link: (1, 22)),
+            writerBlock(2, edit.bytes),
+            stroke((1, 31), parent: hidden, tool: .fineliner2)
+        )
+        #expect(try RMParser.parsePage(data).strokes.isEmpty)
+    }
+}

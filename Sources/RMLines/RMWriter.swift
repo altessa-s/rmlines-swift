@@ -78,10 +78,12 @@ public enum RMWriter {
     ///   Nothing is written in any case: a half-page is worse than none.
     public static func page(_ draft: RMPageDraft) throws -> Data {
         try checkSizeFits(draft)
-        let text = textBlock(paragraphs: draft.paragraphs, column: draft.column)
-        try checkCountersFit(draft, scalars: text.scalars)
+        let contentScalars = draft.paragraphs.reduce(0) { $0 + $1.text.unicodeScalars.count }
+        try checkCountersFit(draft, scalars: contentScalars)
         try checkImageKeys(draft)
 
+        let text = textBlock(paragraphs: draft.paragraphs, column: draft.column)
+        let separators = max(0, draft.paragraphs.count - 1)
         var file = RMBinaryWriter()
         file.append(contentsOf: Array(RMParser.header.utf8))
         // A page whose text carries faces names a second author: on a tablet's
@@ -96,7 +98,7 @@ public enum RMWriter {
         file.append(contentsOf: writerBlock(
             0x0A,
             minVersion: 0,
-            pageInfoBlock(scalars: text.scalars, paragraphs: draft.paragraphs.count)
+            pageInfoBlock(scalars: contentScalars + separators, paragraphs: draft.paragraphs.count)
         ))
         file.append(contentsOf: writerBlock(
             0x0D,
@@ -446,15 +448,19 @@ private func lineItem(
         value.append(uint32: argb)
     }
 
-    var line = RMBinaryWriter()
-    line.appendID(index: 1, parent)
-    line.appendID(index: 2, id)
-    line.appendID(index: 3, previous)
-    line.appendID(index: 4, DraftID.none)
-    line.appendTag(index: 5, type: 0x4)
-    line.append(uint32: 0)
-    line.appendBlock(index: 6, value.bytes)
-    return line.bytes
+    return sceneItem(parent: parent, id: id, after: previous, value: value.bytes)
+}
+
+private func sceneItem(parent: WriterID, id: WriterID, after previous: WriterID, value: [UInt8]) -> [UInt8] {
+    var item = RMBinaryWriter()
+    item.appendID(index: 1, parent)
+    item.appendID(index: 2, id)
+    item.appendID(index: 3, previous)
+    item.appendID(index: 4, DraftID.none)
+    item.appendTag(index: 5, type: 0x4)
+    item.append(uint32: 0)
+    item.appendBlock(index: 6, value)
+    return item.bytes
 }
 
 /// The identifiers of one mark: the group, its place in the drawing order, the
@@ -599,7 +605,7 @@ private func anchoredGroupBlocks(
 private func textBlock(
     paragraphs: [RMPageDraft.Paragraph],
     column: RMPageDraft.Column
-) -> (bytes: [UInt8], scalars: Int, firstCharacters: [WriterID]) {
+) -> (bytes: [UInt8], firstCharacters: [WriterID]) {
     let author = DraftID.author
     // The records, one per paragraph, chained by `left`. Face marks are
     // NOT part of this chain: they stand beside it as a second author's
@@ -615,7 +621,6 @@ private func textBlock(
     var chainTail = DraftID.none
     var lastNewline = DraftID.none
     var records = 0
-    var totalScalars = 0
     // The identifier of each paragraph's first character. The characters of a
     // record continue its own identifier, so the first
     // one is the counter the record was opened with.
@@ -638,7 +643,6 @@ private func textBlock(
         let span = max(text.unicodeScalars.count, 1)
         chainTail = (author, counter + UInt64(span) - 1)
         counter += UInt64(span)
-        totalScalars += text.unicodeScalars.count
     }
 
     // A face mark, the way the tablet spells one: a second author's item
@@ -771,7 +775,7 @@ private func textBlock(
     stamped.appendStamped(index: 1, by: DraftID.widthStamp, float: column.width)
     text.appendBlock(index: 5, stamped.bytes)
 
-    return (text.bytes, totalScalars, firstCharacters)
+    return (text.bytes, firstCharacters)
 }
 
 /// `0x09` AuthorIds: the page's author against index 1, and the formatting
@@ -1031,15 +1035,7 @@ private func imageItem(
     value.appendBlock(index: 4, indices.bytes)
     value.appendID(index: 5, DraftID.none)
 
-    var item = RMBinaryWriter()
-    item.appendID(index: 1, parent)
-    item.appendID(index: 2, ids.item)
-    item.appendID(index: 3, previous)
-    item.appendID(index: 4, DraftID.none)
-    item.appendTag(index: 5, type: 0x4)
-    item.append(uint32: 0)
-    item.appendBlock(index: 6, value.bytes)
-    return item.bytes
+    return sceneItem(parent: parent, id: ids.item, after: previous, value: value.bytes)
 }
 
 /// `0x04` SceneGroupItem: a node's place in the drawing order. The layer sits
@@ -1054,15 +1050,7 @@ private func groupItemBlock(
     value.append(0x02)                                    // value type: group
     value.appendID(index: 2, node)
 
-    var group = RMBinaryWriter()
-    group.appendID(index: 1, parent)
-    group.appendID(index: 2, item)
-    group.appendID(index: 3, previous)                    // left: the mark before
-    group.appendID(index: 4, DraftID.none)
-    group.appendTag(index: 5, type: 0x4)
-    group.append(uint32: 0)
-    group.appendBlock(index: 6, value.bytes)
-    return group.bytes
+    return sceneItem(parent: parent, id: item, after: previous, value: value.bytes)
 }
 
 // Equality spelled out rather than synthesised.

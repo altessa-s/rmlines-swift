@@ -56,3 +56,10 @@ func strangeBytesStayUnrecognised() {
 private func oldPage(version: Int) -> Data {
     Data("\(RMParser.headerPrefix)\(version)          ".utf8)
 }
+
+@Test func damagedVersionSixHeaderReportsItsFormat() {
+    let header = String(RMParser.header.dropLast()) + "?"
+    #expect(throws: ParseError.unsupportedFormat(String(header.prefix(32)))) {
+        try RMParser.parsePage(Data(header.utf8))
+    }
+}

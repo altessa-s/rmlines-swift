@@ -114,3 +114,34 @@ struct RMLinesLogTests {
         #expect(second.messages.count == 1)
     }
 }
+
+extension RMLinesLogTests {
+    private final class ReleaseProbe: Sendable {
+        let observed: DispatchSemaphore
+
+        init(observed: DispatchSemaphore) {
+            self.observed = observed
+        }
+
+        deinit {
+            // A host can drain logging work when its last sink reference goes away.
+            let finished = DispatchSemaphore(value: 0)
+            DispatchQueue.global().async {
+                RMLinesLog.debug("draining")
+                finished.signal()
+            }
+            if finished.wait(timeout: .now() + 2) == .success { observed.signal() }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func retiredSinkCanDrainLoggingWork(replace: Bool) {
+        let observed = DispatchSemaphore(value: 0)
+        RMLinesLog.install { [probe = ReleaseProbe(observed: observed)] _, _ in
+            withExtendedLifetime(probe) {}
+        }
+        if replace { RMLinesLog.install { _, _ in } } else { RMLinesLog.silence() }
+        #expect(observed.wait(timeout: .now() + 2) == .success)
+        RMLinesLog.silence()
+    }
+}

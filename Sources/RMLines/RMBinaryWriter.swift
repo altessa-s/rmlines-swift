@@ -102,17 +102,17 @@ struct RMBinaryWriter {
     /// A string as the format spells one: the length in **bytes**, the
     /// encoding marker, then the bytes.
     ///
-    /// The mirror of `RMBinaryReader.readString(upTo:)`, and in one place for
+    /// The mirror of `RMBinaryReader.readString()`, and in one place for
     /// the same reason: the length is a byte count, not a count of
     /// characters, and outside ASCII the two are different numbers. Four
     /// places write a string — a paragraph, a face mark, a node's name, an
     /// attachment's file name — and four copies would be four chances for one
     /// of them to count the wrong thing.
     mutating func append(string value: String) {
-        let utf8 = Array(value.utf8)
+        let utf8 = value.utf8
         append(varuint: UInt64(utf8.count))
         append(1)                                         // encoding: UTF-8
-        append(contentsOf: utf8)
+        bytes.append(contentsOf: utf8)
     }
 
     /// A tagged subblock: the tag, the length of what follows, and the bytes.
