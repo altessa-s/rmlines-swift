@@ -14,16 +14,23 @@
 /// `@unknown default`.
 @frozen
 public enum ParagraphStyle: UInt8, Sendable, Hashable {
+    /// The default style of a paragraph.
     case basic = 0
+    /// Plain body text.
     case plain = 1
+    /// A heading.
     case heading = 2
     /// Headings of the second and the third level: the tablet has three,
     /// and `tag 1` covers the lower two. Which one it is, `tag 2` and
     /// `tag 3` say (`ParagraphFormat.headingLevel`).
     case subheading = 3
+    /// A bullet item.
     case bullet = 4
+    /// A nested bullet item.
     case bulletNested = 5
+    /// An unticked checkbox item.
     case checkbox = 6
+    /// A ticked checkbox item.
     case checkboxChecked = 7
     /// A ticked checkbox of a nested list — the ticked counterpart of
     /// `checkboxNested` (`CheckboxCheckedIndented`).
@@ -45,6 +52,7 @@ public enum ParagraphStyle: UInt8, Sendable, Hashable {
     /// the strength of its name alone would be wrong. It is not a shape at
     /// all: the shape follows the level.
     case checkboxNested = 8
+    /// A nested numbered item.
     case numberedNested = 11
 
     /// Which family of list the value belongs to, whatever its level.
@@ -62,23 +70,25 @@ public enum ParagraphStyle: UInt8, Sendable, Hashable {
     public var isListItem: Bool {
         switch self {
         case .bullet, .bulletNested, .checkbox, .checkboxChecked, .numbered,
-             .checkboxNested, .checkboxCheckedNested, .numberedNested: true
+            .checkboxNested, .checkboxCheckedNested, .numberedNested:
+            true
         default: false
         }
     }
 }
 
-// Equality spelled out rather than synthesised.
-//
-// `@frozen` lets a consumer compare two values directly, through the witness
-// the compiler derives — and that witness is internal, so it is absent from
-// this module's symbol table when RMLines is linked as a binary framework.
-// The reference resolves in a release build, where the comparison is inlined,
-// and fails to link in a debug one. Declaring `==` here puts the comparison
-// behind an exported symbol, which costs nothing and keeps `@frozen`: a new
-// case must still break a consumer's build rather than fall into an
-// `@unknown default`.
+/// Equality spelled out rather than synthesised.
+///
+/// `@frozen` lets a consumer compare two values directly, through the witness
+/// the compiler derives — and that witness is internal, so it is absent from
+/// this module's symbol table when RMLines is linked as a binary framework.
+/// The reference resolves in a release build, where the comparison is inlined,
+/// and fails to link in a debug one. Declaring `==` here puts the comparison
+/// behind an exported symbol, which costs nothing and keeps `@frozen`: a new
+/// case must still break a consumer's build rather than fall into an
+/// `@unknown default`.
 extension ParagraphStyle {
+    /// Whether both styles have the same raw value.
     public static func == (a: ParagraphStyle, b: ParagraphStyle) -> Bool {
         a.rawValue == b.rawValue
     }

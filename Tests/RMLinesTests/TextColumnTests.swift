@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 import Testing
+
 @testable import RMLines
 
 // The widest column that stands on a sheet with a margin. The rule is not
@@ -12,6 +13,7 @@ import Testing
 // The share of the sheet is the whole of the rule, and a test is what keeps
 // somebody from simplifying it back to a comparison.
 
+/// Picks the widest column for sheet widths from 0 to 1620 and expects only columns that leave a margin, with `narrow` as the floor.
 @Test("The widest column is the widest that still leaves a margin")
 func theColumnLeavesAShareOfTheSheet() {
     // reMarkable Paper Pro Move: only the narrow column has a margin here.
@@ -27,6 +29,7 @@ func theColumnLeavesAShareOfTheSheet() {
     #expect(TextColumn.widest(fittingSheetWidth: 0) == .narrow)
 }
 
+/// Reads the width and setting of each column and expects 740/936/1152 and 0/1/2, ordered by width.
 @Test("The width and the setting of a column travel as one pair")
 func widthsAndSettingsAgree() {
     #expect(TextColumn.narrow.width == 740)
@@ -39,6 +42,7 @@ func widthsAndSettingsAgree() {
     #expect(TextColumn.allCases.map(\.width) == [740, 936, 1152])
 }
 
+/// Builds a draft column from every `TextColumn` and expects its width and setting to equal the source column's.
 @Test("A draft column built from a TextColumn cannot mismatch its setting")
 func aDraftColumnTakesBothNumbersAtOnce() {
     for column in TextColumn.allCases {

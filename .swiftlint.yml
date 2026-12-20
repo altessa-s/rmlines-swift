@@ -21,6 +21,9 @@ excluded:
   # named only so that nobody adds it later thinking it was forgotten.
 
 disabled_rules:
+  # swift-format puts the brace of a multi-line condition or signature on its
+  # own line, which this rule rejects. The formatter decides layout.
+  - opening_brace
   # Size and complexity, the whole family. A binary format of this many records
   # is long because the thing it describes is long, and the two long files are
   # the shape the package asks for rather than a defect that survived review:

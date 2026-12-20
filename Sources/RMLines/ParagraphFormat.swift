@@ -22,6 +22,7 @@ public struct ParagraphFormat: Sendable, Hashable {
     public let raw: UInt8
     /// `tag 2` and `tag 3`, as the record carries them.
     public let second: UInt8?
+    /// The raw `tag 3` value: the nesting depth, plus the ticked bits of a checkbox item.
     public let third: UInt32?
 
     /// The kind of paragraph, when the value is one we know. A record with a
@@ -66,6 +67,7 @@ public struct ParagraphFormat: Sendable, Hashable {
     /// special case.
     public var level: Int {
         guard style?.isListItem == true, let third else { return 1 }
+
         return Int(third & 0x0F) + 1
     }
 
@@ -78,6 +80,7 @@ public struct ParagraphFormat: Sendable, Hashable {
     /// ticked, `0x210` not).
     public var isTicked: Bool {
         if style == .checkboxChecked || style == .checkboxCheckedNested { return true }
+
         return style?.listFamily == .checkbox && (third ?? 0) & Self.tickedBit != 0
     }
 
@@ -89,13 +92,17 @@ public struct ParagraphFormat: Sendable, Hashable {
         style?.listFamily == .checkbox && (third ?? 0) & Self.tickedNestedBit != 0
     }
 
+    /// The bit of `third` that marks a ticked checkbox item.
     private static let tickedBit: UInt32 = 0x100
+    /// The bit of `third` that marks a checkbox parent with a ticked item under it.
     private static let tickedNestedBit: UInt32 = 0x200
 
+    /// Creates a format from a known style.
     public init(style: ParagraphStyle, second: UInt8? = nil, third: UInt32? = nil) {
         self.init(raw: style.rawValue, second: second, third: third)
     }
 
+    /// Creates a format from the raw values of the record.
     public init(raw: UInt8, second: UInt8? = nil, third: UInt32? = nil) {
         self.raw = raw
         self.second = second

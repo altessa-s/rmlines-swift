@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 import Testing
+
 @testable import RMLines
 
 // The style record decoded. Three of the tablet's presentations cannot be
@@ -12,6 +13,7 @@ import Testing
 // byte. Written down here so that tidying it breaks a test rather than a
 // page.
 
+/// Builds heading and subheading formats with and without the extra fields and expects heading levels 1, 2 and 3, and nil for plain text.
 @Test("Heading 2 and heading 3 both carry tag 1 = 3 and are told apart by what follows")
 func headingLevelsComeFromTheWholeRecord() {
     #expect(ParagraphFormat(style: .heading).headingLevel == 1)
@@ -23,6 +25,7 @@ func headingLevelsComeFromTheWholeRecord() {
     #expect(ParagraphFormat(style: .subheading, hasFurtherFields: false).headingLevel == 3)
 }
 
+/// Builds nested bullet, checkbox and numbered formats with tag 3 values and expects levels 2 and 3 from the low nibble, and level 1 otherwise.
 @Test("The nesting depth is the low half of tag 3, counted from one")
 func listLevelsComeFromTheLowNibble() {
     // The first level carries no tag 3 at all.
@@ -40,6 +43,7 @@ func listLevelsComeFromTheLowNibble() {
     #expect(ParagraphFormat(style: .plain, second: 3, third: 0x12).level == 1)
 }
 
+/// Builds a format from the unnamed raw value 99 and expects no style, the raw value kept, no heading level and list level 1.
 @Test("A style nobody has named is kept rather than dropped")
 func anUnknownStyleSurvivesAsItsRawValue() {
     // A new style arrives exactly this way — as a value nobody has written
@@ -53,6 +57,7 @@ func anUnknownStyleSurvivesAsItsRawValue() {
     #expect(unseen.level == 1)
 }
 
+/// Maps every list style to its bullet, checkbox or numbered family and expects plain and heading to have none.
 @Test("A list item knows its family whatever its level")
 func listFamiliesGroupTheStyles() {
     #expect(ParagraphStyle.bullet.listFamily == .bullet)
@@ -73,8 +78,10 @@ func listFamiliesGroupTheStyles() {
     #expect(!ParagraphStyle.heading.isListItem)
 }
 
-private extension ParagraphStyle {
-    static let allListItems: [ParagraphStyle] = [
+/// Test data for `ParagraphStyle`.
+extension ParagraphStyle {
+    /// Every style that is a list item.
+    fileprivate static let allListItems: [ParagraphStyle] = [
         .bullet, .bulletNested, .checkbox, .checkboxChecked, .checkboxNested,
         .numbered, .numberedNested,
     ]

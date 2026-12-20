@@ -60,6 +60,7 @@ public enum WriteError: Error, Sendable, Equatable {
     case pageTooLarge(limit: Int)
 }
 
+/// Writes a page draft as the bytes of a `.rm` v6 file.
 public enum RMWriter {
     /// The whole `.rm` file of one typed-text page: the service four, the
     /// text, and a one-layer scene tree — the inventory of a page the tablet
@@ -90,39 +91,47 @@ public enum RMWriter {
         // page the formatting marks are another session's edits, and their
         // author index has to resolve in the table.
         let facesPresent = draft.paragraphs.contains { $0.bold || $0.italic }
-        let marks = facesPresent
+        let marks =
+            facesPresent
             ? (draft.marksAuthor ?? marksAuthor(derivedFrom: draft.author))
             : nil
         file.append(contentsOf: writerBlock(0x09, authorsBlock(draft.author, marks: marks)))
         file.append(contentsOf: writerBlock(0x00, migrationBlock()))
-        file.append(contentsOf: writerBlock(
-            0x0A,
-            minVersion: 0,
-            pageInfoBlock(scalars: contentScalars + separators, paragraphs: draft.paragraphs.count)
-        ))
-        file.append(contentsOf: writerBlock(
-            0x0D,
-            minVersion: 0,
-            sceneInfoBlock(
-                sheet: draft.sheet,
-                column: draft.column,
-                hasImages: !draft.images.isEmpty
-            )
-        ))
+        file.append(
+            contentsOf: writerBlock(
+                0x0A,
+                minVersion: 0,
+                pageInfoBlock(scalars: contentScalars + separators, paragraphs: draft.paragraphs.count)
+            ))
+        file.append(
+            contentsOf: writerBlock(
+                0x0D,
+                minVersion: 0,
+                sceneInfoBlock(
+                    sheet: draft.sheet,
+                    column: draft.column,
+                    hasImages: !draft.images.isEmpty
+                )
+            ))
+
         // The attachment map stands between SceneInfo and the scene tree —
         // where the tablet's page with an image keeps it. One map
         // per page, all attachments in it.
         if !draft.images.isEmpty {
-            file.append(contentsOf: writerBlock(
-                0x0E, minVersion: 3, currentVersion: 3, attachmentMapBlock(draft.images)
-            ))
+            file.append(
+                contentsOf: writerBlock(
+                    0x0E, minVersion: 3, currentVersion: 3, attachmentMapBlock(draft.images)
+                ))
         }
+
         // A page with no typed text carries no RootText block at all — the
         // tablet's image-only page does not, and a generated page
         // is worth what it has in common with the tablet's own file. Marks
         // and anchored images presuppose text: they anchor to it.
         if !draft.paragraphs.isEmpty || !draft.marks.isEmpty
-            || draft.images.contains(where: { $0.anchor != nil }) {
+            || draft.images.contains(where: { $0.anchor != nil })
+
+        {
             file.append(contentsOf: writerBlock(0x07, text.bytes))
         }
         file.append(contentsOf: writerBlock(0x01, sceneTreeBlock()))
@@ -134,20 +143,23 @@ public enum RMWriter {
         // back in the reverse of the order it was written in. They share the
         // chain because they share a parent: both hang on the layer.
         var previous = DraftID.none
+
         for (number, stroke) in draft.strokes.enumerated() {
-            file.append(contentsOf: writerBlock(
-                0x05,
-                minVersion: 2,
-                currentVersion: 2,
-                lineItem(
-                    stroke,
-                    parent: DraftID.layer,
-                    id: looseStrokeID(number),
-                    after: previous
-                )
-            ))
+            file.append(
+                contentsOf: writerBlock(
+                    0x05,
+                    minVersion: 2,
+                    currentVersion: 2,
+                    lineItem(
+                        stroke,
+                        parent: DraftID.layer,
+                        id: looseStrokeID(number),
+                        after: previous
+                    )
+                ))
             previous = looseStrokeID(number)
         }
+
         for (number, mark) in draft.marks.enumerated() {
             // A refusal, not a skip: a mark whose paragraph is not on the
             // page would vanish without a trace, and silently losing ink is
@@ -157,58 +169,67 @@ public enum RMWriter {
             guard let anchor = anchorID(of: mark.anchor, characters: text.firstCharacters) else {
                 throw WriteError.anchorOutOfRange(paragraph: paragraphIndex(of: mark.anchor))
             }
-            file.append(contentsOf: anchoredMarkBlocks(
-                mark,
-                number: number,
-                anchor: anchor,
-                after: previous
-            ))
+
+            file.append(
+                contentsOf: anchoredMarkBlocks(
+                    mark,
+                    number: number,
+                    anchor: anchor,
+                    after: previous
+                ))
             previous = MarkIDs(number).item
         }
+
         for (number, image) in draft.images.enumerated() {
             let ids = ImageIDs(number)
+
             if let anchor = image.anchor {
                 // The same refusal as a mark's, for the same reason.
                 guard let named = anchorID(of: anchor, characters: text.firstCharacters) else {
                     throw WriteError.anchorOutOfRange(paragraph: paragraphIndex(of: anchor))
                 }
+
                 // The group carries the anchor and the image hangs inside it,
                 // alone, the way the tablet writes it: the item's `left` is
                 // unset and the group's place in the layer's chain is what
                 // orders the drawing.
-                file.append(contentsOf: anchoredGroupBlocks(
-                    node: ids.node,
-                    item: ids.groupItem,
-                    stamps: AnchorStamps(
-                        anchor: ids.anchor,
-                        type: ids.type,
-                        threshold: ids.threshold,
-                        // The tablet stamps `anchor_origin_x` with the id
-                        // of the group's own node, not a fresh counter —
-                        // mirrored, like every other byte of the group.
-                        origin: ids.node
-                    ),
-                    anchor: named,
-                    penOrigin: image.penOrigin,
-                    after: previous
-                ))
-                file.append(contentsOf: writerBlock(
-                    0x0F,
-                    minVersion: 2,
-                    currentVersion: 2,
-                    imageItem(image, ids: ids, parent: ids.node, after: DraftID.none)
-                ))
+                file.append(
+                    contentsOf: anchoredGroupBlocks(
+                        node: ids.node,
+                        item: ids.groupItem,
+                        stamps: AnchorStamps(
+                            anchor: ids.anchor,
+                            type: ids.type,
+                            threshold: ids.threshold,
+                            // The tablet stamps `anchor_origin_x` with the id
+                            // of the group's own node, not a fresh counter —
+                            // mirrored, like every other byte of the group.
+                            origin: ids.node
+                        ),
+                        anchor: named,
+                        penOrigin: image.penOrigin,
+                        after: previous
+                    ))
+                file.append(
+                    contentsOf: writerBlock(
+                        0x0F,
+                        minVersion: 2,
+                        currentVersion: 2,
+                        imageItem(image, ids: ids, parent: ids.node, after: DraftID.none)
+                    ))
                 previous = ids.groupItem
             } else {
-                file.append(contentsOf: writerBlock(
-                    0x0F,
-                    minVersion: 2,
-                    currentVersion: 2,
-                    imageItem(image, ids: ids, after: previous)
-                ))
+                file.append(
+                    contentsOf: writerBlock(
+                        0x0F,
+                        minVersion: 2,
+                        currentVersion: 2,
+                        imageItem(image, ids: ids, after: previous)
+                    ))
                 previous = ids.item
             }
         }
+
         return Data(file.bytes)
     }
 }
@@ -225,6 +246,7 @@ public enum RMWriter {
 /// collision waiting for the draft that reaches it, and that is worth an
 /// assertion rather than a reading.
 enum DraftID {
+    /// The author index of the page's own edits.
     static let author: UInt8 = 1
     /// The second author index a tablet's page keeps for its formatting
     /// edits: its marks all carry it, and its entry stands first in the
@@ -233,12 +255,19 @@ enum DraftID {
     /// "Not set" — the start of the text, and the stamp of a field nobody
     /// has touched.
     static let none: WriterID = (0, 0)
+    /// The root node of the scene.
     static let root: WriterID = (0, 1)
+    /// The text block.
     static let text: WriterID = (author, 1)
+    /// The layer node.
     static let layer: WriterID = (author, 11)
+    /// The item that places the layer in the root.
     static let groupItem: WriterID = (author, 12)
+    /// The stamp of the canvas size.
     static let canvasStamp: WriterID = (author, 13)
+    /// The stamp of the column setting.
     static let columnStamp: WriterID = (author, 14)
+    /// The stamp of the column width.
     static let widthStamp: WriterID = (author, 15)
     /// Where the characters of the text start counting.
     static let firstCharacter: UInt64 = 20
@@ -246,8 +275,7 @@ enum DraftID {
     /// the text: the characters take one counter each, and a page can run to
     /// thousands of them.
     static let firstMark: UInt64 = 100_000
-    /// And where the strokes that hang on nothing start — above the marks,
-    /// which take eight counters each.
+    /// Where the loose strokes, which hang on nothing, start counting. They sit above the marks, which take eight counters each.
     static let firstLooseStroke: UInt64 = 200_000
     /// Where the placed images start — above everything else. Each is given
     /// sixteen counters' worth of room and spends eight of them: the item,
@@ -255,18 +283,19 @@ enum DraftID {
     /// the chain and the stamps of two of its anchor fields.
     static let firstImage: UInt64 = 300_000
 
-    /// How many of each kind fit before one range runs into the next.
+    /// How many marks fit before the loose strokes begin.
     ///
-    /// Derived from the starts above rather than written out beside them, so
-    /// that moving a start moves its limit with it. `checkCountersFit` is the
-    /// one reader; past these the page would name two edits with one counter.
+    /// This and the two limits below are derived from the starts above rather than written out beside them, so that moving a start moves its limit with it. `checkCountersFit` is the one reader; past these the page would name two edits with one counter.
     static let markLimit = Int((firstLooseStroke - firstMark) / markStride)
+    /// How many loose strokes fit before the images begin.
     static let looseStrokeLimit = Int(firstImage - firstLooseStroke)
     /// The room the characters have before the marks begin — every scalar
     /// takes one, and an empty paragraph still takes one for its newline.
     static let characterLimit = Int(firstMark - firstCharacter)
 
+    /// How many counters each mark takes.
     static let markStride: UInt64 = 8
+    /// How many counters each image is given.
     static let imageStride: UInt64 = 16
 }
 
@@ -279,12 +308,15 @@ private func checkCountersFit(_ draft: RMPageDraft, scalars: Int) throws {
     // Every scalar takes a counter, and a paragraph with no text still takes
     // one for the newline that ends it.
     let characters = scalars + draft.paragraphs.count
+
     guard characters <= DraftID.characterLimit else {
         throw WriteError.tooManyToNumber(what: "characters", limit: DraftID.characterLimit)
     }
+
     guard draft.marks.count <= DraftID.markLimit else {
         throw WriteError.tooManyToNumber(what: "marks", limit: DraftID.markLimit)
     }
+
     guard draft.strokes.count <= DraftID.looseStrokeLimit else {
         throw WriteError.tooManyToNumber(what: "strokes", limit: DraftID.looseStrokeLimit)
     }
@@ -306,17 +338,22 @@ func checkSizeFits(_ draft: RMPageDraft, limit: Int = Int(UInt32.max)) throws {
     var total = 4096
     func add(_ bytes: Int) throws {
         total += bytes
+
         guard total <= limit else { throw WriteError.pageTooLarge(limit: limit) }
     }
+
     for paragraph in draft.paragraphs {
         try add(paragraph.text.utf8.count + overheadPerItem)
     }
+
     for stroke in draft.strokes {
         try add(stroke.points.count * bytesPerPoint + overheadPerItem)
     }
+
     for mark in draft.marks {
         try add(mark.stroke.points.count * bytesPerPoint + 2 * overheadPerItem)
     }
+
     for image in draft.images {
         try add(image.file.utf8.count + image.key.count + 2 * overheadPerItem)
     }
@@ -354,6 +391,7 @@ private func anchorID(
     switch anchor {
     case .firstCharacter(let paragraph):
         guard paragraph >= 0, paragraph < characters.count else { return nil }
+
         return (characters[paragraph], 1, 0)
     case .beforeText:
         // The pen went nowhere near a character, so the anchor is a line
@@ -388,12 +426,13 @@ private let lineAnchorThreshold: Float = 35.748031
 private func marksAuthor(derivedFrom author: UUID) -> UUID {
     var bytes = withUnsafeBytes(of: author.uuid) { Array($0) }
     bytes[15] ^= 0x01
-    return UUID(uuid: (
-        bytes[0], bytes[1], bytes[2], bytes[3],
-        bytes[4], bytes[5], bytes[6], bytes[7],
-        bytes[8], bytes[9], bytes[10], bytes[11],
-        bytes[12], bytes[13], bytes[14], bytes[15]
-    ))
+    return UUID(
+        uuid: (
+            bytes[0], bytes[1], bytes[2], bytes[3],
+            bytes[4], bytes[5], bytes[6], bytes[7],
+            bytes[8], bytes[9], bytes[10], bytes[11],
+            bytes[12], bytes[13], bytes[14], bytes[15]
+        ))
 }
 
 /// A stroke of no anchor, by its number on the page.
@@ -412,20 +451,21 @@ private func lineItem(
     after previous: WriterID
 ) -> [UInt8] {
     var value = RMBinaryWriter()
-    value.append(0x03)                                    // value type: line
+    value.append(0x03)  // value type: line
     value.appendTag(index: 1, type: 0x4)
     value.append(uint32: UInt32(stroke.tool.rawValue))
     value.appendTag(index: 2, type: 0x4)
     value.append(uint32: UInt32(stroke.color.rawValue))
     value.appendTag(index: 3, type: 0x8)
-    value.append(double: stroke.thickness)                // the setting, not a factor
+    value.append(double: stroke.thickness)  // the setting, not a factor
     value.appendTag(index: 4, type: 0x4)
-    value.append(float: 0)                                // starting length
+    value.append(float: 0)  // starting length
     // The four numbers beside the coordinates, in version 2's order — speed,
     // **width**, direction, pressure — and not version 1's, which is speed,
     // direction, width, pressure: swapped, the strokes come out the right shape
     // and the wrong thickness.
     var written = RMBinaryWriter()
+
     for point in stroke.points {
         written.append(float: point.x)
         written.append(float: point.y)
@@ -434,7 +474,9 @@ private func lineItem(
         written.append(point.direction)
         written.append(point.pressure)
     }
+
     value.appendBlock(index: 5, written.bytes)
+
     // The colour written out in full, for the strokes whose index cannot name
     // it: every shader colour, and the highlighter's blue and orange. The two
     // identifiers before it are the tail a tablet page carries — a timestamp
@@ -451,6 +493,7 @@ private func lineItem(
     return sceneItem(parent: parent, id: id, after: previous, value: value.bytes)
 }
 
+/// Builds the bytes of one scene item from its value.
 private func sceneItem(parent: WriterID, id: WriterID, after previous: WriterID, value: [UInt8]) -> [UInt8] {
     var item = RMBinaryWriter()
     item.appendID(index: 1, parent)
@@ -472,16 +515,24 @@ private func sceneItem(parent: WriterID, id: WriterID, after previous: WriterID,
 /// ties — which the format resolves by identifier, so the marks would come
 /// back in an order nobody wrote.
 private struct MarkIDs {
+    /// The mark's group node.
     let node: WriterID
+    /// The item that places the group.
     let item: WriterID
+    /// The stroke item.
     let stroke: WriterID
-    /// The stamps of the anchor and of the three fields beside it. Each is an
-    /// identifier of its own, as they are on a page the tablet wrote.
+    /// The stamp of the anchor field.
+    ///
+    /// It and the three stamps below are identifiers of their own, as on a page the tablet wrote.
     let anchor: WriterID
+    /// The stamp of the anchor type.
     let type: WriterID
+    /// The stamp of the anchor threshold.
     let threshold: WriterID
+    /// The stamp of the anchor origin.
     let origin: WriterID
 
+    /// Derives the identifiers of the mark with this number.
     init(_ number: Int) {
         let author = DraftID.author
         let base = DraftID.firstMark + UInt64(number) * DraftID.markStride
@@ -514,19 +565,20 @@ private func anchoredMarkBlocks(
     let line = lineItem(mark.stroke, parent: ids.node, id: ids.stroke, after: DraftID.none)
 
     var out = RMBinaryWriter()
-    out.append(contentsOf: anchoredGroupBlocks(
-        node: ids.node,
-        item: ids.item,
-        stamps: AnchorStamps(
-            anchor: ids.anchor,
-            type: ids.type,
-            threshold: ids.threshold,
-            origin: ids.origin
-        ),
-        anchor: anchor,
-        penOrigin: mark.penOrigin,
-        after: previous
-    ))
+    out.append(
+        contentsOf: anchoredGroupBlocks(
+            node: ids.node,
+            item: ids.item,
+            stamps: AnchorStamps(
+                anchor: ids.anchor,
+                type: ids.type,
+                threshold: ids.threshold,
+                origin: ids.origin
+            ),
+            anchor: anchor,
+            penOrigin: mark.penOrigin,
+            after: previous
+        ))
     // The points are the v2 layout, and the block header is what says so —
     // both halves of it: a stroke block on a tablet page declares 2 as its
     // minimum too.
@@ -537,9 +589,13 @@ private func anchoredMarkBlocks(
 /// The stamps of the four anchor fields of one group — each an identifier of
 /// its own, as they are on a page the tablet wrote.
 private struct AnchorStamps {
+    /// The stamp of the anchor field.
     let anchor: WriterID
+    /// The stamp of the anchor type.
     let type: WriterID
+    /// The stamp of the anchor threshold.
     let threshold: WriterID
+    /// The stamp of the anchor origin.
     let origin: WriterID
 }
 
@@ -590,9 +646,10 @@ private func anchoredGroupBlocks(
     var out = RMBinaryWriter()
     out.append(contentsOf: writerBlock(0x01, tree.bytes))
     out.append(contentsOf: writerBlock(0x02, currentVersion: 2, nodeBlock.bytes))
-    out.append(contentsOf: writerBlock(
-        0x04, groupItemBlock(node: node, item: item, parent: DraftID.layer, after: previous)
-    ))
+    out.append(
+        contentsOf: writerBlock(
+            0x04, groupItemBlock(node: node, item: item, parent: DraftID.layer, after: previous)
+        ))
     return out.bytes
 }
 
@@ -677,10 +734,12 @@ private func textBlock(
         // The style is keyed by the newline that ends the paragraph before;
         // the first paragraph is keyed by the start sentinel.
         let key = index == 0 ? DraftID.none : lastNewline
+
         if paragraph.style != nil { styles.append((key, paragraph)) }
 
         let last = index == paragraphs.count - 1
         firstCharacters.append((author, counter))
+
         if paragraph.text.isEmpty {
             // An empty paragraph is its newline and nothing else — one
             // record, so the scalar counters the anchors key on do not
@@ -693,12 +752,15 @@ private func textBlock(
             // order.
             let textID: WriterID = (author, counter)
             var opener = chainTail
+
             if paragraph.italic { opener = appendMark(3, left: chainTail, right: textID) }
+
             if paragraph.bold { appendMark(1, left: opener, right: textID) }
 
             appendRecord(text: paragraph.text)
             let textTail = chainTail
             let newlineID: WriterID = last ? DraftID.none : (author, counter)
+
             // Closing marks hang off the last letter and point at the
             // newline — bold first, italic after, the nesting the tablet
             // closes with.
@@ -714,6 +776,7 @@ private func textBlock(
             case (false, false):
                 break
             }
+
             if !last {
                 appendRecord(text: "\n")
                 lastNewline = chainTail
@@ -732,22 +795,27 @@ private func textBlock(
 
     var styleRows = RMBinaryWriter()
     styleRows.append(varuint: UInt64(styles.count))
+
     for (key, paragraph) in styles {
         styleRows.appendBareID(key)
         styleRows.appendID(index: 1, DraftID.none)
         var value = RMBinaryWriter()
         value.appendTag(index: 1, type: 0x1)
         value.append(paragraph.style ?? 1)
+
         if let second = paragraph.second {
             value.appendTag(index: 2, type: 0x1)
             value.append(second)
         }
+
         if let third = paragraph.third {
             value.appendTag(index: 3, type: 0x4)
             value.append(uint32: third)
         }
+
         styleRows.appendBlock(index: 2, value.bytes)
     }
+
     var styleList = RMBinaryWriter()
     styleList.appendBlock(index: 1, styleRows.bytes)
 
@@ -787,6 +855,7 @@ private func textBlock(
 private func authorsBlock(_ uuid: UUID, marks marksUUID: UUID?) -> [UInt8] {
     var authors = RMBinaryWriter()
     authors.append(varuint: marksUUID == nil ? 1 : 2)
+
     // The marks author's entry stands first, the way the tablet's page keeps
     // its table.
     if let marksUUID {
@@ -796,6 +865,7 @@ private func authorsBlock(_ uuid: UUID, marks marksUUID: UUID?) -> [UInt8] {
         marksEntry.append(uint16: UInt16(DraftID.marksAuthor))
         authors.appendBlock(index: 0, marksEntry.bytes)
     }
+
     var entry = RMBinaryWriter()
     entry.append(varuint: 16)
     entry.append(contentsOf: withUnsafeBytes(of: uuid.uuid) { Array($0) })
@@ -814,9 +884,9 @@ private func migrationBlock() -> [UInt8] {
     var migration = RMBinaryWriter()
     migration.appendID(index: 1, DraftID.text)
     migration.appendTag(index: 2, type: 0x1)
-    migration.append(1)                                   // is_device = yes
+    migration.append(1)  // is_device = yes
     migration.appendTag(index: 3, type: 0x1)
-    migration.append(0)                                   // migratedLegacy = no
+    migration.append(0)  // migratedLegacy = no
     return migration.bytes
 }
 
@@ -824,15 +894,15 @@ private func migrationBlock() -> [UInt8] {
 private func pageInfoBlock(scalars: Int, paragraphs: Int) -> [UInt8] {
     var info = RMBinaryWriter()
     info.appendTag(index: 1, type: 0x4)
-    info.append(uint32: 1)                                // loads
+    info.append(uint32: 1)  // loads
     info.appendTag(index: 2, type: 0x4)
-    info.append(uint32: 0)                                // merges
+    info.append(uint32: 0)  // merges
     info.appendTag(index: 3, type: 0x4)
     info.append(uint32: UInt32(scalars))
     info.appendTag(index: 4, type: 0x4)
     info.append(uint32: UInt32(paragraphs))
     info.appendTag(index: 5, type: 0x4)
-    info.append(uint32: 0)                                // keyboardCount
+    info.append(uint32: 0)  // keyboardCount
     return info.bytes
 }
 
@@ -860,12 +930,13 @@ private func sceneInfoBlock(
 
     var scene = RMBinaryWriter()
     scene.appendBlock(index: 1, currentLayer.bytes)
-    scene.appendStamped(index: 2, by: DraftID.none, u8: 1)    // template shown
+    scene.appendStamped(index: 2, by: DraftID.none, u8: 1)  // template shown
     // The imported document's visibility. A notebook has no PDF underneath
     // and the field decides nothing here; the tablet writes it on its typed
     // pages, so ours carry it too.
     scene.appendStamped(index: 3, by: DraftID.none, u8: 1)
     scene.appendBlock(index: 5, size.bytes)
+
     // `tag 6` is `extendedContentRect` — an LWW of four `float64`, zeros on
     // a typical page. Ours leaves it out of typed-only pages, keeping them
     // byte for byte what the tablet accepts. A page that carries an
@@ -878,6 +949,7 @@ private func sceneInfoBlock(
         viewport.appendBlock(index: 2, [UInt8](repeating: 0, count: 32))
         scene.appendBlock(index: 6, viewport.bytes)
     }
+
     scene.appendBlock(index: 7, canvas.bytes)
     scene.appendStamped(index: 8, by: DraftID.canvasStamp, block: canvas.bytes)
     // `tag 9` is the column setting itself — nought, one or two, not the
@@ -924,20 +996,26 @@ private func layerNodeBlock() -> [UInt8] {
 /// the two fields written with one — the key on the item, the name in the
 /// attachment map.
 private struct ImageIDs {
+    /// The image item.
     let item: WriterID
+    /// The stamp of the attachment key.
     let keyStamp: WriterID
+    /// The stamp of the attachment name.
     let nameStamp: WriterID
-    /// The group an anchored image hangs on, its place in the drawing order,
-    /// and the stamps of three anchor fields — spent only when the image is
-    /// anchored; a loose one takes the first three counters and no more. The
-    /// fourth field, `anchor_origin_x`, is stamped with the node's own id:
-    /// that is what the tablet's page carries, not a fresh counter.
+    /// The group node an anchored image hangs on.
+    ///
+    /// This and the group item and anchor stamps below are spent only when the image is anchored; a loose image takes the first three counters and no more. The fourth anchor field, `anchor_origin_x`, is stamped with the node's own ID, as on the tablet's page, not with a fresh counter.
     let node: WriterID
+    /// The item that places the group.
     let groupItem: WriterID
+    /// The stamp of the anchor field.
     let anchor: WriterID
+    /// The stamp of the anchor type.
     let type: WriterID
+    /// The stamp of the anchor threshold.
     let threshold: WriterID
 
+    /// Derives the identifiers of the image with this number.
     init(_ number: Int) {
         let author = DraftID.author
         let base = DraftID.firstImage + UInt64(number) * DraftID.imageStride
@@ -963,6 +1041,7 @@ private struct ImageIDs {
 private func attachmentMapBlock(_ images: [RMPageDraft.Image]) -> [UInt8] {
     var entries = RMBinaryWriter()
     entries.append(varuint: UInt64(images.count))
+
     for (number, image) in images.enumerated() {
         var entry = RMBinaryWriter()
         entry.append(contentsOf: image.key)
@@ -981,6 +1060,7 @@ private func attachmentMapBlock(_ images: [RMPageDraft.Image]) -> [UInt8] {
         entry.appendBlock(index: 2, tail.bytes)
         entries.appendBlock(index: 0, entry.bytes)
     }
+
     var map = RMBinaryWriter()
     map.appendBlock(index: 1, entries.bytes)
     return map.bytes
@@ -1002,7 +1082,7 @@ private func imageItem(
     after previous: WriterID
 ) -> [UInt8] {
     var value = RMBinaryWriter()
-    value.append(0x07)                                    // value type: image
+    value.append(0x07)  // value type: image
     var keyed = RMBinaryWriter()
     keyed.appendID(index: 1, ids.keyStamp)
     keyed.appendBlock(index: 2, image.key)
@@ -1020,18 +1100,22 @@ private func imageItem(
         ),
         PageImage.Vertex(x: Double(image.x), y: Double(image.y + image.height), u: 0, v: 1),
     ]
+
     for corner in corners {
         vertices.append(float: Float(corner.x))
         vertices.append(float: Float(corner.y))
         vertices.append(float: Float(corner.u))
         vertices.append(float: Float(corner.v))
     }
+
     value.appendBlock(index: 3, vertices.bytes)
     var indices = RMBinaryWriter()
     indices.append(varuint: 6)
+
     for index in [0, 1, 2, 2, 3, 0] as [UInt32] {
         indices.append(uint32: index)
     }
+
     value.appendBlock(index: 4, indices.bytes)
     value.appendID(index: 5, DraftID.none)
 
@@ -1047,30 +1131,31 @@ private func groupItemBlock(
     after previous: WriterID = DraftID.none
 ) -> [UInt8] {
     var value = RMBinaryWriter()
-    value.append(0x02)                                    // value type: group
+    value.append(0x02)  // value type: group
     value.appendID(index: 2, node)
 
     return sceneItem(parent: parent, id: item, after: previous, value: value.bytes)
 }
 
-// Equality spelled out rather than synthesised.
-//
-// `@frozen` lets a consumer compare two values directly, through the witness
-// the compiler derives — and that witness is internal, so it is absent from
-// this module's symbol table when RMLines is linked as a binary framework.
-// The reference resolves in a release build, where the comparison is inlined,
-// and fails to link in a debug one. Declaring `==` here puts the comparison
-// behind an exported symbol, which costs nothing and keeps `@frozen`: a new
-// case must still break a consumer's build rather than fall into an
-// `@unknown default`.
+/// Equality spelled out rather than synthesised.
+///
+/// `@frozen` lets a consumer compare two values directly, through the witness
+/// the compiler derives — and that witness is internal, so it is absent from
+/// this module's symbol table when RMLines is linked as a binary framework.
+/// The reference resolves in a release build, where the comparison is inlined,
+/// and fails to link in a debug one. Declaring `==` here puts the comparison
+/// behind an exported symbol, which costs nothing and keeps `@frozen`: a new
+/// case must still break a consumer's build rather than fall into an
+/// `@unknown default`.
 extension WriteError {
+    /// Whether both errors are the same case with the same payload.
     public static func == (a: WriteError, b: WriteError) -> Bool {
         switch (a, b) {
-        case let (.anchorOutOfRange(x), .anchorOutOfRange(y)): x == y
-        case let (.tooManyToNumber(whatA, limitA), .tooManyToNumber(whatB, limitB)):
+        case (.anchorOutOfRange(let x), .anchorOutOfRange(let y)): x == y
+        case (.tooManyToNumber(let whatA, let limitA), .tooManyToNumber(let whatB, let limitB)):
             whatA == whatB && limitA == limitB
-        case let (.imageKeyNotSixteenBytes(x), .imageKeyNotSixteenBytes(y)): x == y
-        case let (.pageTooLarge(x), .pageTooLarge(y)): x == y
+        case (.imageKeyNotSixteenBytes(let x), .imageKeyNotSixteenBytes(let y)): x == y
+        case (.pageTooLarge(let x), .pageTooLarge(let y)): x == y
         default: false
         }
     }

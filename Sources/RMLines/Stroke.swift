@@ -4,9 +4,13 @@
 
 /// A single pen stroke.
 public struct Stroke: Sendable, Hashable {
+    /// The pen that drew the stroke, when the file names one.
     public let tool: PenTool?
+    /// The colour of the stroke.
     public let color: PenColor
+    /// The thickness setting of the pen on the tablet.
     public let thicknessScale: Double
+    /// The samples of the stroke, in order.
     public let points: [StrokePoint]
 
     /// The explicit colour from the file, `0xAARRGGBB`, when the file
@@ -39,6 +43,7 @@ public struct Stroke: Sendable, Hashable {
     /// stroke.
     public let sourceId: SceneItemID?
 
+    /// Creates a stroke.
     public init(
         tool: PenTool?,
         color: PenColor,

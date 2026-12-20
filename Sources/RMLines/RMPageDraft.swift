@@ -19,12 +19,15 @@ public struct RMPageDraft: Sendable {
     public struct Sheet: Sendable {
         /// `tag 5` of SceneInfo — the size as whole units.
         public var screenWidth: UInt32
+        /// The sheet height as whole units.
         public var screenHeight: UInt32
         /// `tags 7` and `8` — the same size unrounded, and the one the
         /// format calls authoritative.
         public var canvasWidth: Double
+        /// The sheet height, unrounded.
         public var canvasHeight: Double
 
+        /// Creates a sheet.
         public init(
             screenWidth: UInt32,
             screenHeight: UInt32,
@@ -42,7 +45,9 @@ public struct RMPageDraft: Sendable {
     /// of the tablet's three settings that is — `tag 9` stores the setting,
     /// not the width. The two have to agree.
     public struct Column: Sendable {
+        /// The column width in the file's units.
         public var width: Float
+        /// The column setting the tablet stores.
         public var setting: UInt8
 
         /// The pair as the tablet keeps it. `TextColumn` spells the three
@@ -63,16 +68,21 @@ public struct RMPageDraft: Sendable {
 
     /// One paragraph of the typed text.
     public struct Paragraph: Sendable {
+        /// The paragraph's text.
         public var text: String
         /// The `tag 1` style value; nil writes no style record (plain body).
         public var style: UInt8?
         /// `tag 2` / `tag 3` of the style record (emphasised paragraphs,
         /// nested lists).
         public var second: UInt8?
+        /// `tag 3` of the style record.
         public var third: UInt32?
+        /// Whether the paragraph is bold.
         public var bold: Bool
+        /// Whether the paragraph is italic.
         public var italic: Bool
 
+        /// Creates a paragraph.
         public init(
             _ text: String,
             style: UInt8? = nil,
@@ -94,13 +104,20 @@ public struct RMPageDraft: Sendable {
     /// the coordinates. The drawn half-width is `width / 4` in sheet
     /// units; the writer stores, it does not interpret.
     public struct Point: Sendable {
+        /// Horizontal position of the sample.
         public var x: Float
+        /// Vertical position of the sample.
         public var y: Float
+        /// The raw speed value.
         public var speed: UInt16
+        /// The raw width value.
         public var width: UInt16
+        /// The raw direction value.
         public var direction: UInt8
+        /// The raw pressure value.
         public var pressure: UInt8
 
+        /// Creates a sample.
         public init(
             x: Float,
             y: Float,
@@ -120,6 +137,7 @@ public struct RMPageDraft: Sendable {
 
     /// One stroke: the tool, the colour, and the points as written.
     public struct Stroke: Sendable {
+        /// The pen that drew the stroke.
         public var tool: PenTool
         /// The palette index, `tag 2` of the stroke.
         public var color: PenColor
@@ -130,8 +148,10 @@ public struct RMPageDraft: Sendable {
         /// `thicknessScale` — the setting on the tablet, 1, 2 or 3, and not
         /// a factor: whatever it does to the line is already in `width`.
         public var thickness: Double
+        /// The samples of the stroke, in order.
         public var points: [Point]
 
+        /// Creates a stroke.
         public init(
             tool: PenTool,
             color: PenColor,
@@ -169,14 +189,17 @@ public struct RMPageDraft: Sendable {
     /// coordinates are counted from the pen, so the ink follows the text
     /// when it reflows.
     public struct Mark: Sendable {
+        /// Where the mark hangs.
         public var anchor: Anchor
         /// `anchor_origin_x` — where the pen stands. The left edge of the
         /// text for most anchors; the end of the last line for the sentinel
         /// after it. The end of a line is the layout's to know, and the
         /// format has no layout — so the number arrives from the caller.
         public var penOrigin: Float
+        /// The stroke the mark carries.
         public var stroke: Stroke
 
+        /// Creates a mark.
         public init(anchor: Anchor, penOrigin: Float, stroke: Stroke) {
             self.anchor = anchor
             self.penOrigin = penOrigin
@@ -210,8 +233,11 @@ public struct RMPageDraft: Sendable {
         /// y from the top — or, for an anchored image, both counted from the
         /// pen at the anchor, the way a mark's points are.
         public var x: Float
+        /// Vertical position of the image.
         public var y: Float
+        /// Width of the image.
         public var width: Float
+        /// Height of the image.
         public var height: Float
         /// Fastened to the typed text rather than to the sheet, when set.
         /// The tablet hangs such an image on a group
@@ -222,6 +248,7 @@ public struct RMPageDraft: Sendable {
         /// stands, exactly as on a mark. Read only when `anchor` is set.
         public var penOrigin: Float
 
+        /// Creates an image placement.
         public init(
             file: String,
             key: [UInt8],
@@ -258,8 +285,11 @@ public struct RMPageDraft: Sendable {
     /// time, so the same draft writes the same bytes on every call. Set this
     /// where the caller has a real second identity to name.
     public var marksAuthor: UUID?
+    /// The sheet the page declares.
     public var sheet: Sheet
+    /// The typed-text column.
     public var column: Column
+    /// The paragraphs of the typed text.
     public var paragraphs: [Paragraph]
     /// Strokes hung on nothing, in the sheet's own coordinates.
     public var strokes: [Stroke]
@@ -270,6 +300,7 @@ public struct RMPageDraft: Sendable {
     /// page the tablet wrote.
     public var images: [Image]
 
+    /// Creates a draft.
     public init(
         author: UUID,
         sheet: Sheet,

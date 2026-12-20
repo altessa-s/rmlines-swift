@@ -11,24 +11,43 @@
 /// `@unknown default`.
 @frozen
 public enum PenTool: Int, Sendable, CaseIterable {
+    /// Paintbrush, first variant.
     case paintbrush1 = 0
+    /// Pencil, first variant.
     case pencil1 = 1
+    /// Ballpoint pen, first variant.
     case ballpoint1 = 2
+    /// Marker, first variant.
     case marker1 = 3
+    /// Fineliner, first variant.
     case fineliner1 = 4
+    /// Highlighter, first variant.
     case highlighter1 = 5
+    /// Eraser.
     case eraser = 6
+    /// Mechanical pencil, first variant.
     case mechanicalPencil1 = 7
+    /// Area eraser.
     case eraserArea = 8
+    /// Paintbrush, second variant.
     case paintbrush2 = 12
+    /// Mechanical pencil, second variant.
     case mechanicalPencil2 = 13
+    /// Pencil, second variant.
     case pencil2 = 14
+    /// Ballpoint pen, second variant.
     case ballpoint2 = 15
+    /// Marker, second variant.
     case marker2 = 16
+    /// Fineliner, second variant.
     case fineliner2 = 17
+    /// Highlighter, second variant.
     case highlighter2 = 18
+    /// Calligraphy pen.
     case caligraphy = 21
+    /// Eraser that only removes the ink of one layer.
     case maskedEraser = 22
+    /// Shader.
     case shader = 23
 
     // How a tool draws — how it blends over what is already drawn, and
@@ -55,17 +74,18 @@ public enum PenTool: Int, Sendable, CaseIterable {
     }
 }
 
-// Equality spelled out rather than synthesised.
-//
-// `@frozen` lets a consumer compare two values directly, through the witness
-// the compiler derives — and that witness is internal, so it is absent from
-// this module's symbol table when RMLines is linked as a binary framework.
-// The reference resolves in a release build, where the comparison is inlined,
-// and fails to link in a debug one. Declaring `==` here puts the comparison
-// behind an exported symbol, which costs nothing and keeps `@frozen`: a new
-// case must still break a consumer's build rather than fall into an
-// `@unknown default`.
+/// Equality spelled out rather than synthesised.
+///
+/// `@frozen` lets a consumer compare two values directly, through the witness
+/// the compiler derives — and that witness is internal, so it is absent from
+/// this module's symbol table when RMLines is linked as a binary framework.
+/// The reference resolves in a release build, where the comparison is inlined,
+/// and fails to link in a debug one. Declaring `==` here puts the comparison
+/// behind an exported symbol, which costs nothing and keeps `@frozen`: a new
+/// case must still break a consumer's build rather than fall into an
+/// `@unknown default`.
 extension PenTool {
+    /// Whether both tools have the same raw value.
     public static func == (a: PenTool, b: PenTool) -> Bool {
         a.rawValue == b.rawValue
     }

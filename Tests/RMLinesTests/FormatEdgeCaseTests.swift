@@ -4,6 +4,7 @@
 
 import Foundation
 import Testing
+
 @testable import RMLines
 
 // Less common things the format carries: the second form of a highlight, the
@@ -12,12 +13,14 @@ import Testing
 // width. The pages here are built by hand to the layout the tablet's reader
 // and writer agree on.
 
+/// Builds a block with the given type and version around a payload.
 private func block(type: UInt8, version: UInt8 = 1, _ payload: [UInt8]) -> [UInt8] {
     var out = withUnsafeBytes(of: UInt32(payload.count).littleEndian) { Array($0) }
     out += [0, version, version, type]
     return out + payload
 }
 
+/// Builds a page from blocks, behind the header.
 private func page(_ blocks: [UInt8]...) -> Data {
     Data(RMParser.header.utf8) + Data(blocks.flatMap { $0 })
 }
@@ -25,27 +28,36 @@ private func page(_ blocks: [UInt8]...) -> Data {
 /// One record of the text list: a string, and the marker code when there is
 /// one — the tablet writes the code only when it is not nought.
 private struct Record {
+    /// The identifier of the record.
     var id: WriterID
+    /// The identifier of the record before it in the list.
     var left: WriterID
+    /// The characters of the record.
     var text: String
+    /// The marker code, when the record has one.
     var code: UInt32?
+    /// How many characters the record deletes.
     var deleted: UInt32 = 0
-    /// Bytes the value claims beyond what it holds, and the bytes that stand
-    /// after the record in the list — a malformed record, for the bounds.
+    /// Number of bytes the value claims beyond what it holds, to build a malformed record.
     var overclaim: UInt32 = 0
+    /// Raw bytes written after the record inside the list, which an overclaiming value must not read as a marker.
     var trailing: [UInt8] = []
 }
 
+/// Builds a root text block from records, with the column width and the optional settings width.
 private func rootText(_ records: [Record], width: Float = 936, settingsWidth: Float? = nil) -> [UInt8] {
     var list = RMBinaryWriter()
     list.append(varuint: UInt64(records.count))
+
     for record in records {
         var value = RMBinaryWriter()
         value.append(string: record.text)
+
         if let code = record.code {
             value.appendTag(index: 2, type: 0x4)
             value.append(uint32: code)
         }
+
         var item = RMBinaryWriter()
         item.appendID(index: 2, record.id)
         item.appendID(index: 3, record.left)
@@ -58,6 +70,7 @@ private func rootText(_ records: [Record], width: Float = 936, settingsWidth: Fl
         list.appendBlock(index: 0, item.bytes)
         list.append(contentsOf: record.trailing)
     }
+
     var inner = RMBinaryWriter()
     inner.appendBlock(index: 1, list.bytes)
     var items = RMBinaryWriter()
@@ -72,14 +85,17 @@ private func rootText(_ records: [Record], width: Float = 936, settingsWidth: Fl
     text.appendBlock(index: 3, position.bytes)
     text.appendTag(index: 4, type: 0x4)
     text.append(float: width)
+
     if let settingsWidth {
         var stamped = RMBinaryWriter()
         stamped.appendStamped(index: 1, by: (1, 2), float: settingsWidth)
         text.appendBlock(index: 5, stamped.bytes)
     }
+
     return block(type: 0x07, text.bytes)
 }
 
+/// Parses shuffled records holding plain text and a link's opening and closing markers and expects the marker strings dropped and the text in `left` order.
 @Test("A link's opening marker adds no letters, and the text past it stays in order")
 func linkMarkersAreNotText() throws {
     // `ab`, the link `cd` and `e`. The opening marker's string is the
@@ -97,6 +113,7 @@ func linkMarkersAreNotText() throws {
     #expect(parsed.text?.lines == ["abcde"])
 }
 
+/// Parses an image marker between two text records and expects it to become a single U+FFFC line.
 @Test("An image in the flow of the text is one object replacement character")
 func inlineImageIsOneCharacter() throws {
     let records = [
@@ -108,25 +125,32 @@ func inlineImageIsOneCharacter() throws {
     #expect(parsed.text?.lines == ["x", "\u{FFFC}", "y"])
 }
 
+/// Parses a record with marker code 0 and expects its string kept as plain text.
 @Test("A code of nought is plain text")
 func codeZeroIsText() throws {
-    let parsed = try RMParser.parsePage(page(rootText([
-        Record(id: (1, 30), left: (0, 0), text: "plain", code: 0),
-    ])))
+    let parsed = try RMParser.parsePage(
+        page(
+            rootText([
+                Record(id: (1, 30), left: (0, 0), text: "plain", code: 0)
+            ])))
     #expect(parsed.text?.lines == ["plain"])
 }
 
+/// Parses a record whose value claims five bytes beyond its end, where a link marker follows, and expects the plain text unchanged.
 @Test("A value that claims more than its record holds finds no marker past it")
 func markerOutsideTheRecordIsIgnored() throws {
     // `24 05 00 00 00` — a link's opening code — lying past the record's end,
     // inside the list. Read as this record's marker it would turn `plain`
     // into nothing.
-    let parsed = try RMParser.parsePage(page(rootText([
-        Record(id: (1, 60), left: (0, 0), text: "plain", overclaim: 5, trailing: [0x24, 0x05, 0, 0, 0]),
-    ])))
+    let parsed = try RMParser.parsePage(
+        page(
+            rootText([
+                Record(id: (1, 60), left: (0, 0), text: "plain", overclaim: 5, trailing: [0x24, 0x05, 0, 0, 0])
+            ])))
     #expect(parsed.text?.lines == ["plain"])
 }
 
+/// Parses text with a declared width and a settings width and expects the settings width, except that a settings width of 0 keeps the declared one.
 @Test("The stamped width of the settings wins over the legacy one")
 func settingsWidthWins() throws {
     let records = [Record(id: (1, 40), left: (0, 0), text: "w")]
@@ -146,25 +170,30 @@ func glyph(
 ) -> [UInt8] {
     var rectangles = RMBinaryWriter()
     rectangles.append(varuint: 1)
+
     for number in [10.0, 20.0, 30.0, 40.0] { rectangles.append(double: number) }
 
     var value = RMBinaryWriter()
-    value.append(1)                                       // value type: glyph
+    value.append(1)  // value type: glyph
+
     if !firstLast {
         value.appendTag(index: 2, type: 0x4)
         value.append(uint32: 0)
         value.appendTag(index: 3, type: 0x4)
         value.append(uint32: 4)
     }
+
     value.appendTag(index: 4, type: 0x4)
     value.append(uint32: color)
     value.appendBlock(index: 6, rectangles.bytes)
+
     if firstLast {
         value.appendID(index: 7, (1, 300))
         value.appendID(index: 8, (1, 304))
         value.appendTag(index: 9, type: 0x1)
         value.append(1)
     }
+
     if let argb {
         value.appendTag(index: 10, type: 0x4)
         value.append(uint32: argb)
@@ -181,6 +210,7 @@ func glyph(
     return block(type: 0x03, item.bytes)
 }
 
+/// Parses a highlight in both the start/length and first/last forms with an explicit `argb` and expects the colour and the rectangle kept.
 @Test("Both forms of a highlight keep their explicit colour")
 func highlightFormsKeepArgb() throws {
     for firstLast in [false, true] {
@@ -191,6 +221,7 @@ func highlightFormsKeepArgb() throws {
     }
 }
 
+/// Parses a highlight with colour index 14 and no `argb`, and writes then parses a highlighter stroke in orange, expecting blue and orange back.
 @Test("The highlighter's blue and orange read under their own indexes")
 func highlighterIndexes() throws {
     let blue = try RMParser.parsePage(page(glyph(color: 14, firstLast: true, argb: nil)))
@@ -204,16 +235,19 @@ func highlighterIndexes() throws {
             column: .init(.medium),
             paragraphs: [],
             strokes: [
-                RMPageDraft.Stroke(tool: .highlighter2, color: .highlighterOrange, points: [
-                    RMPageDraft.Point(x: 0, y: 0),
-                    RMPageDraft.Point(x: 10, y: 0),
-                ]),
+                RMPageDraft.Stroke(
+                    tool: .highlighter2, color: .highlighterOrange,
+                    points: [
+                        RMPageDraft.Point(x: 0, y: 0),
+                        RMPageDraft.Point(x: 10, y: 0),
+                    ])
             ]
         )
     )
     #expect(try RMParser.parsePage(written).strokes.first?.color == .highlighterOrange)
 }
 
+/// Decodes style 9 and 12 and expects a nested ticked checkbox in the checkbox family at level 3, and the image block style not to be a list item.
 @Test("A nested ticked checkbox is a checkbox item and keeps its level")
 func nestedTickedCheckbox() {
     #expect(ParagraphStyle(rawValue: 9) == .checkboxCheckedNested)
@@ -231,11 +265,13 @@ func nestedTickedCheckbox() {
 // in the second form — `first`/`last`/`includeLastId` instead of
 // `start`/`length`.
 
+/// Loads and parses the bundled `Fixtures` sample page with the given name.
 private func samplePage(_ name: String) throws -> RMPage {
     let url = try #require(Bundle.module.url(forResource: name, withExtension: "rm", subdirectory: "Fixtures"))
     return try RMParser.parsePage(Data(contentsOf: url))
 }
 
+/// Parses the highlighter sample and expects two blue and two orange strokes without `argb`, and three shader strokes with one.
 @Test("A sample page's blue and orange highlighter strokes keep their colours")
 func sampleHighlighterIndexes() throws {
     let page = try samplePage("highlighter-blue-orange")
@@ -250,6 +286,7 @@ func sampleHighlighterIndexes() throws {
     #expect(shader.allSatisfy { $0.color == .highlight && $0.argb != nil })
 }
 
+/// Parses the first/last highlight sample and expects two green highlights with `argb` 0xFF000000, column width 740 and a checkbox on line 2.
 @Test("A sample page's highlights in the second form keep their explicit colour")
 func sampleSecondFormHighlights() throws {
     let page = try samplePage("glyph-first-last-text")
@@ -261,6 +298,7 @@ func sampleSecondFormHighlights() throws {
     #expect(page.text?.formats[2]?.style == .checkbox)
 }
 
+/// Parses the checkbox sample and expects ticked, partial and unticked states per line, levels 1 and 2, and no state on plain text.
 @Test("A sample page's checkboxes are shown ticked, partial or unticked as the tablet shows them")
 func sampleCheckboxStates() throws {
     // Two first-level items, each with two nested ones: under the first both
@@ -285,6 +323,7 @@ func sampleCheckboxStates() throws {
     #expect((1...5).allSatisfy { text.formats[$0]?.level == ($0 == 1 || $0 == 3 ? 1 : 2) })
 }
 
+/// Builds text without state bits and expects the parent to be partial, the nested item ticked, and a checked-style leaf ticked.
 @Test("Without state bits a parent reads its nested items, and the style alone still ticks a leaf")
 func checkboxStateRules() {
     let text = TextBlock(
@@ -304,6 +343,7 @@ func checkboxStateRules() {
     #expect(text.checkboxState(ofLine: 2) == .ticked)
 }
 
+/// Parses the erased shader sample and expects four pieces to name stroke 1:17 as their source and every other stroke, including 1:16, to name none.
 @Test("The pieces of an erased shader stroke name the stroke they were cut from")
 func samplePiecesCarryTheirSource() throws {
     // A shader stroke `1:17` cut by the eraser, one of its pieces cut again;
@@ -320,6 +360,7 @@ func samplePiecesCarryTheirSource() throws {
     #expect(page.strokes.first { $0.id == SceneItemID(author: 1, counter: 16) }?.sourceId == nil)
 }
 
+/// Parses the erased shader sample and expects ballpoint points with speeds that are whole numbers between 0 and 65535, at least one above 0.
 @Test("A sample ballpoint stroke keeps the pen's speed, which the tablet's ink reads")
 func sampleBallpointSpeed() throws {
     // The tablet thins the second ballpoint's ink by the speed field, so
@@ -331,6 +372,7 @@ func sampleBallpointSpeed() throws {
     #expect(points.allSatisfy { $0.speed >= 0 && $0.speed <= 65535 && $0.speed.rounded() == $0.speed })
 }
 
+/// Parses the masked eraser sample and expects two strokes, the first gray highlighter and the last a masked eraser, with no skipped blocks.
 @Test func sharedMaskedEraserPage() throws {
     let page = try samplePage("masked-eraser")
     #expect(page.skippedBlocks == 0)
@@ -339,13 +381,16 @@ func sampleBallpointSpeed() throws {
     #expect(page.strokes.last?.tool == .maskedEraser)
 }
 
+/// Asks for the checkbox state of lines -1 and 1 of a one-line text and expects nil for both, whatever their formats say.
 @Test func checkboxRequiresAnExistingLine() {
-    let text = TextBlock(originX: 0, originY: 0, lines: ["one"],
-                         formats: [-1: .init(style: .checkbox), 1: .init(style: .checkboxChecked)])
+    let text = TextBlock(
+        originX: 0, originY: 0, lines: ["one"],
+        formats: [-1: .init(style: .checkbox), 1: .init(style: .checkboxChecked)])
     #expect(text.checkboxState(ofLine: -1) == nil)
     #expect(text.checkboxState(ofLine: 1) == nil)
 }
 
+/// Parses records with deleted text and a face mark and expects only the surviving letters in `left` order and no face runs.
 @Test func deletedTextAndFaceMarksOnlyOccupyTheirIdentifiers() throws {
     let records = [
         Record(id: (1, 45), left: (1, 29), text: "z"),

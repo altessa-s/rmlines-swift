@@ -3,15 +3,16 @@
 // found in the LICENSE file.
 
 import Foundation
-@testable import RMLines
 import Testing
 
-// The writer against the parser: a draft written and read back must answer
-// with the same text, styles, strokes and anchors. This is one half of the
-// writer's proof; the other half is the tablet itself, because only the
-// tablet can say a page is acceptable.
+@testable import RMLines
+
+/// Writes drafts with `RMWriter` and reads them back with `RMParser`, expecting the same text, styles, strokes and anchors.
+///
+/// This is one half of the writer's proof. The other half is the tablet, because only the tablet can say a page is acceptable.
 @Suite("The page writer")
 struct RMWriterTests {
+    /// Builds a draft with three paragraphs (heading, plain, bold), one loose stroke and one mark anchored to paragraph 1.
     private func sampleDraft() -> RMPageDraft {
         RMPageDraft(
             author: UUID(),
@@ -28,25 +29,30 @@ struct RMWriterTests {
                 RMPageDraft.Paragraph("Bold words", bold: true),
             ],
             strokes: [
-                RMPageDraft.Stroke(tool: .fineliner2, color: .black, points: [
-                    RMPageDraft.Point(x: 0, y: 100),
-                    RMPageDraft.Point(x: 50, y: 100),
-                    RMPageDraft.Point(x: 100, y: 100),
-                ]),
+                RMPageDraft.Stroke(
+                    tool: .fineliner2, color: .black,
+                    points: [
+                        RMPageDraft.Point(x: 0, y: 100),
+                        RMPageDraft.Point(x: 50, y: 100),
+                        RMPageDraft.Point(x: 100, y: 100),
+                    ])
             ],
             marks: [
                 RMPageDraft.Mark(
                     anchor: .firstCharacter(paragraph: 1),
                     penOrigin: -464,
-                    stroke: RMPageDraft.Stroke(tool: .fineliner2, color: .red, points: [
-                        RMPageDraft.Point(x: 0, y: -10),
-                        RMPageDraft.Point(x: 40, y: -10),
-                    ])
-                ),
+                    stroke: RMPageDraft.Stroke(
+                        tool: .fineliner2, color: .red,
+                        points: [
+                            RMPageDraft.Point(x: 0, y: -10),
+                            RMPageDraft.Point(x: 40, y: -10),
+                        ])
+                )
             ]
         )
     }
 
+    /// Writes the sample draft and parses it back, expecting three lines, one paragraph format and two strokes.
     @Test("A written page parses back with its text, styles and strokes")
     func writtenPageRoundTrips() throws {
         let page = try RMParser.parsePage(RMWriter.page(sampleDraft()))
@@ -56,18 +62,19 @@ struct RMWriterTests {
         #expect(page.strokes.count == 2)
     }
 
+    /// Writes a draft with one placed image and expects the file name, four vertices at the given corner and two strokes before the image.
     @Test("A placed image survives the round trip with its file and corners")
     func imagesSurviveTheRoundTrip() throws {
         var draft = sampleDraft()
         draft.images = [
             RMPageDraft.Image(
                 file: "0a418e1a-1111-4222-8333-444455556666.png",
-                key: Array(0 ..< 16),
+                key: Array(0..<16),
                 x: -50,
                 y: 100,
                 width: 120,
                 height: 80
-            ),
+            )
         ]
         let page = try RMParser.parsePage(RMWriter.page(draft))
         let image = try #require(page.images.first)
@@ -79,6 +86,7 @@ struct RMWriterTests {
         #expect(image.strokesBefore == 2)
     }
 
+    /// Writes a draft with no paragraphs and one image and expects no text block, one image and no strokes.
     @Test("An image-only page carries no text block, as the tablet writes one")
     func imageOnlyPageHasNoText() throws {
         let draft = RMPageDraft(
@@ -94,12 +102,12 @@ struct RMWriterTests {
             images: [
                 RMPageDraft.Image(
                     file: "0a418e1a-1111-4222-8333-444455556666.png",
-                    key: Array(0 ..< 16),
+                    key: Array(0..<16),
                     x: -60,
                     y: 200,
                     width: 120,
                     height: 160
-                ),
+                )
             ]
         )
         let page = try RMParser.parsePage(RMWriter.page(draft))
@@ -108,20 +116,21 @@ struct RMWriterTests {
         #expect(page.strokes.isEmpty)
     }
 
+    /// Writes an image anchored to paragraph 1 with pen origin -464 and expects the parsed anchor and the unchanged pen vertices.
     @Test("An anchored image parses back fastened to its paragraph")
     func anchoredImagesSurviveTheRoundTrip() throws {
         var draft = sampleDraft()
         draft.images = [
             RMPageDraft.Image(
                 file: "0a418e1a-1111-4222-8333-444455556666.png",
-                key: Array(0 ..< 16),
+                key: Array(0..<16),
                 x: 40,
                 y: 30,
                 width: 120,
                 height: 80,
                 anchor: .firstCharacter(paragraph: 1),
                 penOrigin: -464
-            ),
+            )
         ]
         let page = try RMParser.parsePage(RMWriter.page(draft))
         let image = try #require(page.images.first)
@@ -134,6 +143,7 @@ struct RMWriterTests {
         #expect(image.vertices.first?.y == 30)
     }
 
+    /// Writes the sample draft and expects the loose stroke to have no anchor and the mark to anchor to paragraph 1, with tool, colour and point counts kept.
     @Test("A loose stroke stays loose and a mark stays anchored")
     func anchorsSurviveTheRoundTrip() throws {
         let page = try RMParser.parsePage(RMWriter.page(sampleDraft()))
@@ -149,10 +159,9 @@ struct RMWriterTests {
         #expect(marked.points.count == 2)
     }
 
-    // The file counts characters as Unicode scalars and spells the length of
-    // a record in bytes, and outside ASCII the two are different numbers.
-    // Every fixture above is ASCII, where they agree — which is exactly the
-    // condition under which a confusion between them would go unseen.
+    /// Writes Cyrillic, Greek and CJK/emoji paragraphs with a mark on the third and expects the same lines back and the mark anchored to paragraph 2.
+    ///
+    /// The file counts characters as Unicode scalars but states record lengths in bytes. The ASCII fixtures above cannot tell the two apart.
     @Test("Text outside ASCII round-trips, and the anchors after it still land")
     func nonASCIITextSurvivesTheRoundTrip() throws {
         var draft = sampleDraft()
@@ -165,10 +174,12 @@ struct RMWriterTests {
             RMPageDraft.Mark(
                 anchor: .firstCharacter(paragraph: 2),
                 penOrigin: -464,
-                stroke: RMPageDraft.Stroke(tool: .fineliner2, color: .red, points: [
-                    RMPageDraft.Point(x: 0, y: -10),
-                ])
-            ),
+                stroke: RMPageDraft.Stroke(
+                    tool: .fineliner2, color: .red,
+                    points: [
+                        RMPageDraft.Point(x: 0, y: -10)
+                    ])
+            )
         ]
         let page = try RMParser.parsePage(RMWriter.page(draft))
         let text = try #require(page.text)
@@ -178,10 +189,9 @@ struct RMWriterTests {
         #expect(try #require(marked.anchor).paragraph == 2, "the mark found its paragraph")
     }
 
-    // A draft this writer cannot honour is refused, and refused as an error.
-    // This package ships as a framework inside somebody else's process: a
-    // trap there takes the host down, and the host can neither catch it nor
-    // fall back to anything.
+    /// Writes a mark and an image anchored to paragraphs 99 and 42 of a three-paragraph draft and expects `anchorOutOfRange` for each.
+    ///
+    /// A draft the writer cannot honour must throw. A trap would take down the host process, which can neither catch it nor fall back.
     @Test("Ink fastened to a paragraph that is not there is an error, not a crash")
     func anAnchorPastTheTextIsRefused() throws {
         var draft = sampleDraft()
@@ -189,33 +199,35 @@ struct RMWriterTests {
             RMPageDraft.Mark(
                 anchor: .firstCharacter(paragraph: 99),
                 penOrigin: 0,
-                stroke: RMPageDraft.Stroke(tool: .fineliner2, color: .black, points: [
-                    RMPageDraft.Point(x: 0, y: 0),
-                ])
-            ),
+                stroke: RMPageDraft.Stroke(
+                    tool: .fineliner2, color: .black,
+                    points: [
+                        RMPageDraft.Point(x: 0, y: 0)
+                    ])
+            )
         ]
         #expect(throws: WriteError.anchorOutOfRange(paragraph: 99)) { try RMWriter.page(draft) }
 
         var withImage = sampleDraft()
         withImage.images = [
             RMPageDraft.Image(
-                file: "a.png", key: Array(0 ..< 16), x: 0, y: 0, width: 10, height: 10,
+                file: "a.png", key: Array(0..<16), x: 0, y: 0, width: 10, height: 10,
                 anchor: .firstCharacter(paragraph: 42), penOrigin: 0
-            ),
+            )
         ]
         #expect(throws: WriteError.anchorOutOfRange(paragraph: 42)) { try RMWriter.page(withImage) }
     }
 
-    // A `precondition` on the draft's field would end the host process, so
-    // the key is refused where the other refusals are, before a byte is
-    // written.
+    /// Writes images with a 15-byte key and with a key resized to 17 bytes after creation and expects `imageKeyNotSixteenBytes` for each.
+    ///
+    /// The check lives in the writer, not in a `precondition` on the draft, because a trap would end the host process.
     @Test("An image keyed by anything but sixteen bytes is an error, not a crash")
     func aShortImageKeyIsRefused() throws {
         var draft = sampleDraft()
         draft.images = [
             RMPageDraft.Image(
-                file: "a.png", key: Array(0 ..< 15), x: 0, y: 0, width: 10, height: 10
-            ),
+                file: "a.png", key: Array(0..<15), x: 0, y: 0, width: 10, height: 10
+            )
         ]
         #expect(throws: WriteError.imageKeyNotSixteenBytes(count: 15)) { try RMWriter.page(draft) }
 
@@ -224,16 +236,16 @@ struct RMWriterTests {
         var resized = sampleDraft()
         resized.images = [
             RMPageDraft.Image(
-                file: "a.png", key: Array(0 ..< 16), x: 0, y: 0, width: 10, height: 10
-            ),
+                file: "a.png", key: Array(0..<16), x: 0, y: 0, width: 10, height: 10
+            )
         ]
-        resized.images[0].key = Array(0 ..< 17)
+        resized.images[0].key = Array(0..<17)
         #expect(throws: WriteError.imageKeyNotSixteenBytes(count: 17)) { try RMWriter.page(resized) }
     }
 
-    // A block states its length in 32 bits, and a draft past that is refused
-    // before a byte is laid out rather than trapping on the conversion. Four
-    // gibibytes of draft is no test fixture, so the bound is lowered for it.
+    /// Checks drafts with 20,000-character text and file name against a limit of 10,000 and expects `pageTooLarge`, while an ordinary draft passes the real limit.
+    ///
+    /// A block states its length in 32 bits. Four gibibytes of draft is no test fixture, so the bound is lowered for the test.
     @Test("A draft too large for the format is an error, not a trap")
     func aDraftTooLargeIsRefused() throws {
         var draft = sampleDraft()
@@ -244,9 +256,9 @@ struct RMWriterTests {
         var picture = sampleDraft()
         picture.images = [
             RMPageDraft.Image(
-                file: String(repeating: "f", count: 20_000), key: Array(0 ..< 16),
+                file: String(repeating: "f", count: 20_000), key: Array(0..<16),
                 x: 0, y: 0, width: 10, height: 10
-            ),
+            )
         ]
         #expect(throws: WriteError.pageTooLarge(limit: 10_000)) {
             try checkSizeFits(picture, limit: 10_000)
@@ -256,8 +268,9 @@ struct RMWriterTests {
         _ = try RMWriter.page(sampleDraft())
     }
 
-    // The two sentinels name no paragraph and can never fail to resolve, so a
-    // page with no text at all still takes ink hung before and after it.
+    /// Writes marks anchored before and after the text on a draft with no paragraphs and expects three strokes, the loose one and both marks.
+    ///
+    /// The two sentinels name no paragraph, so they resolve even on a page with no text.
     @Test("The sentinels resolve on a page with no paragraphs")
     func sentinelAnchorsAlwaysResolve() throws {
         var draft = sampleDraft()
@@ -266,23 +279,27 @@ struct RMWriterTests {
             RMPageDraft.Mark(
                 anchor: anchor,
                 penOrigin: 0,
-                stroke: RMPageDraft.Stroke(tool: .fineliner2, color: .black, points: [
-                    RMPageDraft.Point(x: 0, y: 0),
-                ])
+                stroke: RMPageDraft.Stroke(
+                    tool: .fineliner2, color: .black,
+                    points: [
+                        RMPageDraft.Point(x: 0, y: 0)
+                    ])
             )
         }
         let page = try RMParser.parsePage(RMWriter.page(draft))
         #expect(page.strokes.count == 3, "one loose stroke and the two marks")
     }
 
-    // Past these the identifier ranges in `DraftID` run into one another and
-    // two items are handed one counter — and the file cannot tell two
-    // meanings of one counter apart.
+    /// Writes drafts one item over the mark, loose stroke and character limits and expects `tooManyToNumber` naming each.
+    ///
+    /// Past these limits the identifier ranges in `DraftID` overlap and two items would share one counter, which the file cannot tell apart.
     @Test("More items than the counter ranges can name is an error, not a collision")
     func countersThatWouldCollideAreRefused() throws {
-        let stroke = RMPageDraft.Stroke(tool: .fineliner2, color: .black, points: [
-            RMPageDraft.Point(x: 0, y: 0),
-        ])
+        let stroke = RMPageDraft.Stroke(
+            tool: .fineliner2, color: .black,
+            points: [
+                RMPageDraft.Point(x: 0, y: 0)
+            ])
 
         var tooManyMarks = sampleDraft()
         tooManyMarks.marks = Array(
@@ -305,7 +322,7 @@ struct RMWriterTests {
 
         var tooMuchText = sampleDraft()
         tooMuchText.paragraphs = [
-            RMPageDraft.Paragraph(String(repeating: "a", count: DraftID.characterLimit)),
+            RMPageDraft.Paragraph(String(repeating: "a", count: DraftID.characterLimit))
         ]
         #expect(
             throws: WriteError.tooManyToNumber(
@@ -314,11 +331,9 @@ struct RMWriterTests {
         ) { try RMWriter.page(tooMuchText) }
     }
 
-    // The same draft has to write the same bytes. A page whose text carries
-    // a bold or an italic stretch names a second author; a fresh `UUID()`
-    // for it on every call would make two writes of one draft differ, rule
-    // out a byte-level regression test, and show content-addressed storage
-    // a change where there is none.
+    /// Writes the same plain draft and the same bold and italic draft twice and expects identical bytes, and different bytes once the author changes.
+    ///
+    /// Faces name a second author. A fresh `UUID()` for it on every call would make two writes of one draft differ and defeat byte-level regression tests.
     @Test("One draft writes one page, byte for byte, however often it is written")
     func theWriterIsDeterministic() throws {
         var plain = sampleDraft()
@@ -341,6 +356,7 @@ struct RMWriterTests {
         #expect(try RMWriter.page(faced) != RMWriter.page(other))
     }
 
+    /// Writes a bold draft with a named marks author and expects stable bytes that differ from the derived author's, and no effect on a draft without faces.
     @Test("A draft that names its own marks author is taken at its word")
     func anExplicitMarksAuthorIsUsed() throws {
         var faced = sampleDraft()
@@ -365,8 +381,9 @@ struct RMWriterTests {
         #expect(try RMWriter.page(plain) == RMWriter.page(plainNamed))
     }
 
-    // And the ranges themselves: a limit that does not match where the next
-    // range begins is a collision waiting for the draft that reaches it.
+    /// Computes the end of the character, mark and loose stroke ranges and expects each to equal the start of the next.
+    ///
+    /// A limit that does not match where the next range begins is a collision waiting for a draft that reaches it.
     @Test("Each identifier range ends where the next one begins")
     func theRangesAbut() {
         #expect(DraftID.firstCharacter + UInt64(DraftID.characterLimit) == DraftID.firstMark)
@@ -380,7 +397,9 @@ struct RMWriterTests {
     }
 }
 
+/// Tests for anchors in empty paragraphs.
 extension RMWriterTests {
+    /// Writes a draft ending in an empty paragraph and expects the last mark anchored to paragraph 1, offset 0, origin -464.
     @Test func anchorInAnEmptyFinalParagraphRoundTrips() throws {
         var draft = sampleDraft()
         draft.paragraphs = [.init("title"), .init("")]
@@ -389,7 +408,9 @@ extension RMWriterTests {
     }
 }
 
+/// Tests for paragraph separators.
 extension RMWriterTests {
+    /// Writes a body that fills the character limit minus two plus an empty paragraph and expects it to be accepted and read back as two lines.
     @Test func paragraphSeparatorsUseOneCharacterCounterEach() throws {
         var draft = sampleDraft()
         let body = String(repeating: "x", count: DraftID.characterLimit - 2)

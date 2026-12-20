@@ -12,11 +12,12 @@
 // installs.
 import PackageDescription
 
+/// The package: the RMLines library and its tests.
 let package = Package(
     name: "RMLines",
     platforms: [.macOS(.v15), .iOS(.v18)],
     products: [
-        .library(name: "RMLines", targets: ["RMLines"]),
+        .library(name: "RMLines", targets: ["RMLines"])
     ],
     targets: [
         .target(

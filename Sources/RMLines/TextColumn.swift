@@ -17,8 +17,11 @@
 /// `@unknown default`.
 @frozen
 public enum TextColumn: String, Sendable, CaseIterable {
+    /// The narrow column setting.
     case narrow
+    /// The medium column setting.
     case medium
+    /// The wide column setting.
     case wide
 
     /// The width of the box in the file's own units. The column is centred
@@ -66,17 +69,18 @@ public enum TextColumn: String, Sendable, CaseIterable {
     private static let textShareOfSheet = 0.85
 }
 
-// Equality spelled out rather than synthesised.
-//
-// `@frozen` lets a consumer compare two values directly, through the witness
-// the compiler derives — and that witness is internal, so it is absent from
-// this module's symbol table when RMLines is linked as a binary framework.
-// The reference resolves in a release build, where the comparison is inlined,
-// and fails to link in a debug one. Declaring `==` here puts the comparison
-// behind an exported symbol, which costs nothing and keeps `@frozen`: a new
-// case must still break a consumer's build rather than fall into an
-// `@unknown default`.
+/// Equality spelled out rather than synthesised.
+///
+/// `@frozen` lets a consumer compare two values directly, through the witness
+/// the compiler derives — and that witness is internal, so it is absent from
+/// this module's symbol table when RMLines is linked as a binary framework.
+/// The reference resolves in a release build, where the comparison is inlined,
+/// and fails to link in a debug one. Declaring `==` here puts the comparison
+/// behind an exported symbol, which costs nothing and keeps `@frozen`: a new
+/// case must still break a consumer's build rather than fall into an
+/// `@unknown default`.
 extension TextColumn {
+    /// Whether both settings are the same case.
     public static func == (a: TextColumn, b: TextColumn) -> Bool {
         a.rawValue == b.rawValue
     }

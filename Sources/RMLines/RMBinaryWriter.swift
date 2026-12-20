@@ -13,53 +13,67 @@
 /// counter.
 typealias WriterID = (author: UInt8, counter: UInt64)
 
+/// Accumulates the bytes of a block in the format's encoding.
 struct RMBinaryWriter {
     private(set) var bytes: [UInt8] = []
 
+    /// Appends one byte.
     mutating func append(_ byte: UInt8) { bytes.append(byte) }
 
+    /// Appends a little-endian `UInt16`.
     mutating func append(uint16 value: UInt16) {
         bytes.append(UInt8(value & 0xFF))
         bytes.append(UInt8(value >> 8))
     }
 
+    /// Appends a little-endian `UInt32`.
     mutating func append(uint32 value: UInt32) {
         for shift in stride(from: 0, to: 32, by: 8) {
             bytes.append(UInt8((value >> UInt32(shift)) & 0xFF))
         }
     }
 
+    /// Appends a little-endian `Float`.
     mutating func append(float value: Float) {
         append(uint32: value.bitPattern)
     }
 
+    /// Appends a little-endian `Double`.
     mutating func append(double value: Double) {
         let pattern = value.bitPattern
+
         for shift in stride(from: 0, to: 64, by: 8) {
             bytes.append(UInt8((pattern >> UInt64(shift)) & 0xFF))
         }
     }
 
+    /// Appends a variable-length unsigned integer.
     mutating func append(varuint value: UInt64) {
         var rest = value
+
         repeat {
             var byte = UInt8(rest & 0x7F)
             rest >>= 7
+
             if rest != 0 { byte |= 0x80 }
+
             bytes.append(byte)
         } while rest != 0
     }
 
+    /// Appends a tag made of a field index and a value type.
     mutating func appendTag(index: Int, type: UInt8) {
         append(varuint: UInt64(index) << 4 | UInt64(type))
     }
 
+    /// Appends a tag and an identifier value.
     mutating func appendID(index: Int, _ value: WriterID) {
         appendTag(index: index, type: 0xF)
         append(value.author)
         append(varuint: value.counter)
     }
 
+    /// Appends an identifier without a tag.
     mutating func appendBareID(_ value: WriterID) {
         append(value.author)
         append(varuint: value.counter)
@@ -77,6 +91,7 @@ struct RMBinaryWriter {
         }
     }
 
+    /// Appends a float field with the stamp of its last write.
     mutating func appendStamped(index: Int, by stamp: WriterID, float value: Float) {
         appendStamped(index: index, by: stamp) {
             $0.appendTag(index: 2, type: 0x4)
@@ -84,10 +99,12 @@ struct RMBinaryWriter {
         }
     }
 
+    /// Appends a length-prefixed block field with the stamp of its last write.
     mutating func appendStamped(index: Int, by stamp: WriterID, block value: [UInt8]) {
         appendStamped(index: index, by: stamp) { $0.appendBlock(index: 2, value) }
     }
 
+    /// Appends a stamped field around the bytes of its value.
     private mutating func appendStamped(
         index: Int,
         by stamp: WriterID,
@@ -111,7 +128,7 @@ struct RMBinaryWriter {
     mutating func append(string value: String) {
         let utf8 = value.utf8
         append(varuint: UInt64(utf8.count))
-        append(1)                                         // encoding: UTF-8
+        append(1)  // encoding: UTF-8
         bytes.append(contentsOf: utf8)
     }
 
@@ -122,6 +139,7 @@ struct RMBinaryWriter {
         append(contentsOf: body)
     }
 
+    /// Appends raw bytes.
     mutating func append(contentsOf other: [UInt8]) {
         bytes.append(contentsOf: other)
     }

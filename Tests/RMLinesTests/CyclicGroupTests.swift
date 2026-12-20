@@ -4,8 +4,10 @@
 
 import Foundation
 import Testing
+
 @testable import RMLines
 
+/// Parses pages whose groups link back into a cycle (hidden or visible, one or two nodes) and expects an empty page with no skipped blocks.
 @Test("Hidden and removed groups tolerate cyclic links", arguments: [false, true], [false, true])
 func cyclicGroups(hidden: Bool, twoNodes: Bool) throws {
     func group(parent: WriterID, id: WriterID, child: WriterID) -> [UInt8] {
@@ -25,6 +27,7 @@ func cyclicGroups(hidden: Bool, twoNodes: Bool) throws {
 
     var state = RMBinaryWriter()
     let blockType: UInt8
+
     if hidden {
         state.appendID(index: 1, (1, 11))
         state.appendStamped(index: 3, by: (1, 20), u8: 0)
@@ -36,10 +39,12 @@ func cyclicGroups(hidden: Bool, twoNodes: Bool) throws {
         state.append(0)
         blockType = 1
     }
+
     var bytes = Array(RMParser.header.utf8)
     bytes += writerBlock(blockType, state.bytes)
     bytes += group(parent: (0, 1), id: (1, 12), child: (1, 11))
     bytes += group(parent: (1, 11), id: (1, 13), child: twoNodes ? (1, 14) : (1, 11))
+
     if twoNodes {
         bytes += group(parent: (1, 14), id: (1, 15), child: (1, 11))
     }
