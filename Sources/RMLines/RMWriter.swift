@@ -84,35 +84,9 @@ public enum RMWriter {
         try checkImageKeys(draft)
 
         let text = textBlock(paragraphs: draft.paragraphs, column: draft.column)
-        let separators = max(0, draft.paragraphs.count - 1)
         var file = RMBinaryWriter()
         file.append(contentsOf: Array(RMParser.header.utf8))
-        // A page whose text carries faces names a second author: on a tablet's
-        // page the formatting marks are another session's edits, and their
-        // author index has to resolve in the table.
-        let facesPresent = draft.paragraphs.contains { $0.bold || $0.italic }
-        let marks =
-            facesPresent
-            ? (draft.marksAuthor ?? marksAuthor(derivedFrom: draft.author))
-            : nil
-        file.append(contentsOf: writerBlock(0x09, authorsBlock(draft.author, marks: marks)))
-        file.append(contentsOf: writerBlock(0x00, migrationBlock()))
-        file.append(
-            contentsOf: writerBlock(
-                0x0A,
-                minVersion: 0,
-                pageInfoBlock(scalars: contentScalars + separators, paragraphs: draft.paragraphs.count)
-            ))
-        file.append(
-            contentsOf: writerBlock(
-                0x0D,
-                minVersion: 0,
-                sceneInfoBlock(
-                    sheet: draft.sheet,
-                    column: draft.column,
-                    hasImages: !draft.images.isEmpty
-                )
-            ))
+        appendServiceBlocks(of: draft, scalars: contentScalars, to: &file)
 
         // The attachment map stands between SceneInfo and the scene tree —
         // where the tablet's page with an image keeps it. One map
@@ -120,7 +94,7 @@ public enum RMWriter {
         if !draft.images.isEmpty {
             file.append(
                 contentsOf: writerBlock(
-                    0x0E, minVersion: 3, currentVersion: 3, attachmentMapBlock(draft.images)
+                    RMParser.attachmentMapBlock, minVersion: 3, currentVersion: 3, attachmentMapBlock(draft.images)
                 ))
         }
 
@@ -130,107 +104,171 @@ public enum RMWriter {
         // and anchored images presuppose text: they anchor to it.
         if !draft.paragraphs.isEmpty || !draft.marks.isEmpty
             || draft.images.contains(where: { $0.anchor != nil })
-
         {
-            file.append(contentsOf: writerBlock(0x07, text.bytes))
+            file.append(contentsOf: writerBlock(RMParser.rootTextBlock, text.bytes))
         }
-        file.append(contentsOf: writerBlock(0x01, sceneTreeBlock()))
-        file.append(contentsOf: writerBlock(0x02, currentVersion: 2, layerNodeBlock()))
-        file.append(contentsOf: writerBlock(0x04, groupItemBlock()))
+
+        file.append(contentsOf: writerBlock(RMParser.sceneTreeBlock, sceneTreeBlock()))
+        file.append(contentsOf: writerBlock(RMParser.treeNodeBlock, currentVersion: 2, layerNodeBlock()))
+        file.append(contentsOf: writerBlock(RMParser.sceneGroupItemBlock, groupItemBlock()))
         // The marks and the loose strokes are one chain, not a heap: items
         // sharing a `left` are a tie, and the format breaks it in favour of
         // the newer one — so anything left unchained comes
         // back in the reverse of the order it was written in. They share the
         // chain because they share a parent: both hang on the layer.
         var previous = DraftID.none
+        appendLooseStrokes(draft.strokes, after: &previous, to: &file)
+        try appendMarks(draft.marks, characters: text.firstCharacters, after: &previous, to: &file)
+        try appendImages(draft.images, characters: text.firstCharacters, after: &previous, to: &file)
+        return Data(file.bytes)
+    }
+}
 
-        for (number, stroke) in draft.strokes.enumerated() {
+/// The service four a page opens with, in the tablet's order: the authors,
+/// the migration record, the page counters and the scene info.
+///
+/// `scalars` is the count of the text's own scalars; the newlines between
+/// paragraphs are added here, because `0x0A` declares both together.
+private func appendServiceBlocks(of draft: RMPageDraft, scalars: Int, to file: inout RMBinaryWriter) {
+    let separators = max(0, draft.paragraphs.count - 1)
+    // A page whose text carries faces names a second author: on a tablet's
+    // page the formatting marks are another session's edits, and their
+    // author index has to resolve in the table.
+    let facesPresent = draft.paragraphs.contains { $0.bold || $0.italic }
+    let marks =
+        facesPresent
+        ? (draft.marksAuthor ?? marksAuthor(derivedFrom: draft.author))
+        : nil
+    file.append(contentsOf: writerBlock(RMParser.authorIdsBlock, authorsBlock(draft.author, marks: marks)))
+    file.append(contentsOf: writerBlock(RMParser.migrationInfoBlock, migrationBlock()))
+    file.append(
+        contentsOf: writerBlock(
+            RMParser.pageInfoBlock,
+            minVersion: 0,
+            pageInfoBlock(scalars: scalars + separators, paragraphs: draft.paragraphs.count)
+        ))
+    file.append(
+        contentsOf: writerBlock(
+            RMParser.sceneInfoBlock,
+            minVersion: 0,
+            sceneInfoBlock(
+                sheet: draft.sheet,
+                column: draft.column,
+                hasImages: !draft.images.isEmpty
+            )
+        ))
+}
+
+/// The strokes that hang on the layer and nothing else, each chained after
+/// the item before it; `previous` is left on the last one written.
+private func appendLooseStrokes(
+    _ strokes: [RMPageDraft.Stroke],
+    after previous: inout WriterID,
+    to file: inout RMBinaryWriter
+) {
+    for (number, stroke) in strokes.enumerated() {
+        file.append(
+            contentsOf: writerBlock(
+                RMParser.sceneLineItemBlock,
+                minVersion: 2,
+                currentVersion: 2,
+                lineItem(
+                    stroke,
+                    parent: DraftID.layer,
+                    id: looseStrokeID(number),
+                    after: previous
+                )
+            ))
+        previous = looseStrokeID(number)
+    }
+}
+
+/// The anchored strokes, each as its group and its stroke, chained after the
+/// loose ones; `previous` is left on the last group's place in the layer.
+private func appendMarks(
+    _ marks: [RMPageDraft.Mark],
+    characters: [WriterID],
+    after previous: inout WriterID,
+    to file: inout RMBinaryWriter
+) throws {
+    for (number, mark) in marks.enumerated() {
+        // A refusal, not a skip: a mark whose paragraph is not on the
+        // page would vanish without a trace, and silently losing ink is
+        // the one thing a writer must never do. Thrown and not trapped —
+        // a bad index is the caller's bug, but this code runs inside the
+        // caller's process and must not end it.
+        guard let anchor = anchorID(of: mark.anchor, characters: characters) else {
+            throw WriteError.anchorOutOfRange(paragraph: paragraphIndex(of: mark.anchor))
+        }
+
+        file.append(
+            contentsOf: anchoredMarkBlocks(
+                mark,
+                number: number,
+                anchor: anchor,
+                after: previous
+            ))
+        previous = MarkIDs(number).item
+    }
+}
+
+/// The placed images, chained after the marks: a loose image as one item on
+/// the layer, an anchored one inside a group of its own.
+private func appendImages(
+    _ images: [RMPageDraft.Image],
+    characters: [WriterID],
+    after previous: inout WriterID,
+    to file: inout RMBinaryWriter
+) throws {
+    for (number, image) in images.enumerated() {
+        let ids = ImageIDs(number)
+
+        guard let anchor = image.anchor else {
             file.append(
                 contentsOf: writerBlock(
-                    0x05,
+                    RMParser.imageItemBlock,
                     minVersion: 2,
                     currentVersion: 2,
-                    lineItem(
-                        stroke,
-                        parent: DraftID.layer,
-                        id: looseStrokeID(number),
-                        after: previous
-                    )
+                    imageItem(image, ids: ids, after: previous)
                 ))
-            previous = looseStrokeID(number)
+            previous = ids.item
+            continue
         }
 
-        for (number, mark) in draft.marks.enumerated() {
-            // A refusal, not a skip: a mark whose paragraph is not on the
-            // page would vanish without a trace, and silently losing ink is
-            // the one thing a writer must never do. Thrown and not trapped —
-            // a bad index is the caller's bug, but this code runs inside the
-            // caller's process and must not end it.
-            guard let anchor = anchorID(of: mark.anchor, characters: text.firstCharacters) else {
-                throw WriteError.anchorOutOfRange(paragraph: paragraphIndex(of: mark.anchor))
-            }
-
-            file.append(
-                contentsOf: anchoredMarkBlocks(
-                    mark,
-                    number: number,
-                    anchor: anchor,
-                    after: previous
-                ))
-            previous = MarkIDs(number).item
+        // The same refusal as a mark's, for the same reason.
+        guard let named = anchorID(of: anchor, characters: characters) else {
+            throw WriteError.anchorOutOfRange(paragraph: paragraphIndex(of: anchor))
         }
 
-        for (number, image) in draft.images.enumerated() {
-            let ids = ImageIDs(number)
-
-            if let anchor = image.anchor {
-                // The same refusal as a mark's, for the same reason.
-                guard let named = anchorID(of: anchor, characters: text.firstCharacters) else {
-                    throw WriteError.anchorOutOfRange(paragraph: paragraphIndex(of: anchor))
-                }
-
-                // The group carries the anchor and the image hangs inside it,
-                // alone, the way the tablet writes it: the item's `left` is
-                // unset and the group's place in the layer's chain is what
-                // orders the drawing.
-                file.append(
-                    contentsOf: anchoredGroupBlocks(
-                        node: ids.node,
-                        item: ids.groupItem,
-                        stamps: AnchorStamps(
-                            anchor: ids.anchor,
-                            type: ids.type,
-                            threshold: ids.threshold,
-                            // The tablet stamps `anchor_origin_x` with the id
-                            // of the group's own node, not a fresh counter —
-                            // mirrored, like every other byte of the group.
-                            origin: ids.node
-                        ),
-                        anchor: named,
-                        penOrigin: image.penOrigin,
-                        after: previous
-                    ))
-                file.append(
-                    contentsOf: writerBlock(
-                        0x0F,
-                        minVersion: 2,
-                        currentVersion: 2,
-                        imageItem(image, ids: ids, parent: ids.node, after: DraftID.none)
-                    ))
-                previous = ids.groupItem
-            } else {
-                file.append(
-                    contentsOf: writerBlock(
-                        0x0F,
-                        minVersion: 2,
-                        currentVersion: 2,
-                        imageItem(image, ids: ids, after: previous)
-                    ))
-                previous = ids.item
-            }
-        }
-
-        return Data(file.bytes)
+        // The group carries the anchor and the image hangs inside it,
+        // alone, the way the tablet writes it: the item's `left` is
+        // unset and the group's place in the layer's chain is what
+        // orders the drawing.
+        file.append(
+            contentsOf: anchoredGroupBlocks(
+                node: ids.node,
+                item: ids.groupItem,
+                stamps: AnchorStamps(
+                    anchor: ids.anchor,
+                    type: ids.type,
+                    threshold: ids.threshold,
+                    // The tablet stamps `anchor_origin_x` with the id
+                    // of the group's own node, not a fresh counter —
+                    // mirrored, like every other byte of the group.
+                    origin: ids.node
+                ),
+                anchor: named,
+                penOrigin: image.penOrigin,
+                after: previous
+            ))
+        file.append(
+            contentsOf: writerBlock(
+                RMParser.imageItemBlock,
+                minVersion: 2,
+                currentVersion: 2,
+                imageItem(image, ids: ids, parent: ids.node, after: DraftID.none)
+            ))
+        previous = ids.groupItem
     }
 }
 
@@ -398,9 +436,9 @@ private func anchorID(
         // boundary — here the one before everything typed. Type and threshold
         // travel as a hard pair, and the threshold is the tablet's own float:
         // 35.75 is how it reads, 35.748031 is what it writes.
-        return ((0, 0xFFFF_FFFF_FFFE), 2, lineAnchorThreshold)
+        return ((0, RMParser.TextLayout.startSentinel), 2, lineAnchorThreshold)
     case .afterText:
-        return ((0, 0xFFFF_FFFF_FFFF), 2, lineAnchorThreshold)
+        return ((0, RMParser.TextLayout.endSentinel), 2, lineAnchorThreshold)
     }
 }
 
@@ -451,14 +489,14 @@ private func lineItem(
     after previous: WriterID
 ) -> [UInt8] {
     var value = RMBinaryWriter()
-    value.append(0x03)  // value type: line
-    value.appendTag(index: 1, type: 0x4)
+    value.append(RMParser.lineItemType)
+    value.appendTag(index: 1, type: .byte4)
     value.append(uint32: UInt32(stroke.tool.rawValue))
-    value.appendTag(index: 2, type: 0x4)
+    value.appendTag(index: 2, type: .byte4)
     value.append(uint32: UInt32(stroke.color.rawValue))
-    value.appendTag(index: 3, type: 0x8)
+    value.appendTag(index: 3, type: .byte8)
     value.append(double: stroke.thickness)  // the setting, not a factor
-    value.appendTag(index: 4, type: 0x4)
+    value.appendTag(index: 4, type: .byte4)
     value.append(float: 0)  // starting length
     // The four numbers beside the coordinates, in version 2's order — speed,
     // **width**, direction, pressure — and not version 1's, which is speed,
@@ -486,7 +524,7 @@ private func lineItem(
     if let argb = stroke.argb {
         value.appendID(index: 6, DraftID.none)
         value.appendID(index: 7, DraftID.none)
-        value.appendTag(index: 8, type: 0x4)
+        value.appendTag(index: 8, type: .byte4)
         value.append(uint32: argb)
     }
 
@@ -500,7 +538,7 @@ private func sceneItem(parent: WriterID, id: WriterID, after previous: WriterID,
     item.appendID(index: 2, id)
     item.appendID(index: 3, previous)
     item.appendID(index: 4, DraftID.none)
-    item.appendTag(index: 5, type: 0x4)
+    item.appendTag(index: 5, type: .byte4)
     item.append(uint32: 0)
     item.appendBlock(index: 6, value)
     return item.bytes
@@ -582,7 +620,7 @@ private func anchoredMarkBlocks(
     // The points are the v2 layout, and the block header is what says so —
     // both halves of it: a stroke block on a tablet page declares 2 as its
     // minimum too.
-    out.append(contentsOf: writerBlock(0x05, minVersion: 2, currentVersion: 2, line))
+    out.append(contentsOf: writerBlock(RMParser.sceneLineItemBlock, minVersion: 2, currentVersion: 2, line))
     return out.bytes
 }
 
@@ -613,7 +651,7 @@ private func anchoredGroupBlocks(
     var tree = RMBinaryWriter()
     tree.appendID(index: 1, node)
     tree.appendID(index: 2, DraftID.none)
-    tree.appendTag(index: 3, type: 0x1)
+    tree.appendTag(index: 3, type: .byte1)
     tree.append(1)
     var parent = RMBinaryWriter()
     parent.appendID(index: 1, DraftID.layer)
@@ -630,8 +668,8 @@ private func anchoredGroupBlocks(
     // An anchored group carries a name and it is empty — the tablet names its
     // layers and not these.
     nodeBlock.appendBlock(index: 2, nodeName(""))
-    nodeBlock.appendStamped(index: 3, by: DraftID.none, u8: 1)
-    nodeBlock.appendBlock(index: 7, anchorField.bytes)
+    nodeBlock.appendStamped(index: RMParser.visibilityTag, by: DraftID.none, u8: 1)
+    nodeBlock.appendBlock(index: RMParser.anchorTag, anchorField.bytes)
     // The type and the threshold go in hard pairs: a character anchor is 1
     // and 0, a line anchor 2 and 35.75. All three fields are stamped values,
     // like the anchor above them: written bare, the page opens and the
@@ -641,54 +679,127 @@ private func anchoredGroupBlocks(
     // `anchor_origin_x`. Anchored to the first character, the pen stands on
     // the left edge of the text: the box origin plus the four units the text
     // sits in by.
-    nodeBlock.appendStamped(index: 10, by: stamps.origin, float: penOrigin)
+    nodeBlock.appendStamped(index: RMParser.anchorOriginTag, by: stamps.origin, float: penOrigin)
 
     var out = RMBinaryWriter()
-    out.append(contentsOf: writerBlock(0x01, tree.bytes))
-    out.append(contentsOf: writerBlock(0x02, currentVersion: 2, nodeBlock.bytes))
+    out.append(contentsOf: writerBlock(RMParser.sceneTreeBlock, tree.bytes))
+    out.append(contentsOf: writerBlock(RMParser.treeNodeBlock, currentVersion: 2, nodeBlock.bytes))
     out.append(
         contentsOf: writerBlock(
-            0x04, groupItemBlock(node: node, item: item, parent: DraftID.layer, after: previous)
+            RMParser.sceneGroupItemBlock,
+            groupItemBlock(node: node, item: item, parent: DraftID.layer, after: previous)
         ))
     return out.bytes
 }
 
-/// `0x07` RootText: the paragraphs, the styles keyed to them, and the box
-/// they are set in.
+/// The records of the text list as they are written: the paragraphs chained
+/// by `left`, the face marks standing beside them, and what the styles and
+/// the anchors need to know of both.
 ///
-/// Hands back two things only this walk knows: how many characters there are,
-/// which `0x0A` has to declare, and the identifier of the first character of
-/// each paragraph, which is what an anchored stroke names.
-private func textBlock(
-    paragraphs: [RMPageDraft.Paragraph],
-    column: RMPageDraft.Column
-) -> (bytes: [UInt8], firstCharacters: [WriterID]) {
-    let author = DraftID.author
-    // The records, one per paragraph, chained by `left`. Face marks are
-    // NOT part of this chain: they stand beside it as a second author's
-    // items (`appendMark` below) — the tablet declines to draw the
-    // in-chain spelling.
-    var items = RMBinaryWriter()
-    var styles: [(key: WriterID, paragraph: RMPageDraft.Paragraph)] = []
-    var counter = DraftID.firstCharacter
-    // Two different tails: `chainTail` is the last text record of the CRDT
-    // chain (what the next record's `left` names; face marks stand beside
-    // the chain and do not move it); `lastNewline` is the newline character
-    // that keys the next paragraph's style record.
-    var chainTail = DraftID.none
-    var lastNewline = DraftID.none
-    var records = 0
-    // The identifier of each paragraph's first character. The characters of a
-    // record continue its own identifier, so the first
-    // one is the counter the record was opened with.
-    var firstCharacters: [WriterID] = []
+/// One value rather than a nest of closures over a dozen locals: the counters
+/// that number the characters, the tail of the chain and the newline that
+/// keys the next style all move together, and a builder is the one place
+/// they can be seen moving.
+private struct TextRecords {
+    /// The page's own author, under which every text record is written.
+    private let author = DraftID.author
+    /// The record rows, each a tagged subblock, in the order they are written.
+    private(set) var items = RMBinaryWriter()
+    /// How many rows `items` holds — the count the list opens with.
+    private(set) var records = 0
+    /// The paragraphs that carry a style, each with the identifier its style
+    /// record is keyed by.
+    private(set) var styles: [(key: WriterID, paragraph: RMPageDraft.Paragraph)] = []
+    /// The identifier of each paragraph's first character. The characters of
+    /// a record continue its own identifier, so the first one is the counter
+    /// the record was opened with.
+    private(set) var firstCharacters: [WriterID] = []
+    /// The counter the next text record is opened with.
+    private var counter = DraftID.firstCharacter
+    /// The last text record of the CRDT chain — what the next record's `left`
+    /// names. Face marks stand beside the chain and do not move it.
+    private var chainTail = DraftID.none
+    /// The newline character that keys the next paragraph's style record.
+    private var lastNewline = DraftID.none
+    /// The counter the next face mark is given, under the marks author.
+    private var markCounter: UInt64 = 1_000_000
 
-    func appendRecord(text: String) {
+    /// Writes the paragraphs in order: each one's record, its face marks and
+    /// the newline that ends it, unless it is the last.
+    init(_ paragraphs: [RMPageDraft.Paragraph]) {
+        for (index, paragraph) in paragraphs.enumerated() {
+            append(paragraph, at: index, last: index == paragraphs.count - 1)
+        }
+    }
+
+    /// One paragraph: its style key, its first character, and its records.
+    private mutating func append(_ paragraph: RMPageDraft.Paragraph, at index: Int, last: Bool) {
+        // The style is keyed by the newline that ends the paragraph before;
+        // the first paragraph is keyed by the start sentinel.
+        let key = index == 0 ? DraftID.none : lastNewline
+
+        if paragraph.style != nil { styles.append((key, paragraph)) }
+
+        firstCharacters.append((author, counter))
+
+        guard !paragraph.text.isEmpty else {
+            // An empty paragraph is its newline and nothing else — one
+            // record, so the scalar counters the anchors key on do not
+            // move.
+            appendRecord(text: last ? "" : "\n")
+            lastNewline = chainTail
+            return
+        }
+
+        // Opening marks stand beside the chain, pointing right at the
+        // text item — italic first, bold chained onto it, the tablet's
+        // order.
+        let textID: WriterID = (author, counter)
+        var opener = chainTail
+
+        if paragraph.italic { opener = appendMark(3, left: chainTail, right: textID) }
+
+        if paragraph.bold { appendMark(1, left: opener, right: textID) }
+
+        appendRecord(text: paragraph.text)
+        appendClosingMarks(of: paragraph, after: chainTail, before: last ? DraftID.none : (author, counter))
+
+        if !last {
+            appendRecord(text: "\n")
+            lastNewline = chainTail
+        }
+    }
+
+    /// Closing marks hang off the last letter and point at the newline —
+    /// bold first, italic after, the nesting the tablet closes with.
+    private mutating func appendClosingMarks(
+        of paragraph: RMPageDraft.Paragraph,
+        after textTail: WriterID,
+        before newlineID: WriterID
+    ) {
+        switch (paragraph.bold, paragraph.italic) {
+        case (true, true):
+            let italicOff: WriterID = (DraftID.marksAuthor, markCounter + 1)
+            appendMark(2, left: textTail, right: italicOff)
+            appendMark(4, left: textTail, right: newlineID)
+        case (true, false):
+            appendMark(2, left: textTail, right: newlineID)
+        case (false, true):
+            appendMark(4, left: textTail, right: newlineID)
+        case (false, false):
+            break
+        }
+    }
+
+    /// One text record, chained after the last one: its identifier, its
+    /// neighbours and its string. It takes a counter per scalar, and one for
+    /// an empty string.
+    private mutating func appendRecord(text: String) {
         var body = RMBinaryWriter()
         body.appendID(index: 2, (author, counter))
         body.appendID(index: 3, chainTail)
         body.appendID(index: 4, DraftID.none)
-        body.appendTag(index: 5, type: 0x4)
+        body.appendTag(index: 5, type: .byte4)
         body.append(uint32: 0)
 
         var value = RMBinaryWriter()
@@ -702,122 +813,90 @@ private func textBlock(
         counter += UInt64(span)
     }
 
-    // A face mark, the way the tablet spells one: a second author's item
-    // standing beside the text chain — its `left` names a text scalar, its
-    // `right` the neighbour it precedes, and it consumes no scalar of the
-    // text counter. A mark woven into the chain itself is a shape the tablet
-    // declines to draw.
-    var markCounter: UInt64 = 1_000_000
+    /// A face mark, the way the tablet spells one: a second author's item
+    /// standing beside the text chain — its `left` names a text scalar, its
+    /// `right` the neighbour it precedes, and it consumes no scalar of the
+    /// text counter. A mark woven into the chain itself is a shape the tablet
+    /// declines to draw.
     @discardableResult
-    func appendMark(_ mark: UInt32, left: WriterID, right: WriterID) -> WriterID {
+    private mutating func appendMark(_ mark: UInt32, left: WriterID, right: WriterID) -> WriterID {
         let id: WriterID = (DraftID.marksAuthor, markCounter)
         markCounter += 1
         var body = RMBinaryWriter()
         body.appendID(index: 2, id)
         body.appendID(index: 3, left)
         body.appendID(index: 4, right)
-        body.appendTag(index: 5, type: 0x4)
+        body.appendTag(index: 5, type: .byte4)
         body.append(uint32: 0)
         var value = RMBinaryWriter()
         // No text at all: what makes this a mark rather than a record is the
         // field behind the empty string.
         value.append(string: "")
-        value.appendTag(index: 2, type: 0x4)
+        value.appendTag(index: RMParser.markerTag, type: .byte4)
         value.append(uint32: mark)
         body.appendBlock(index: 6, value.bytes)
         items.appendBlock(index: 0, body.bytes)
         records += 1
         return id
     }
+}
 
-    for (index, paragraph) in paragraphs.enumerated() {
-        // The style is keyed by the newline that ends the paragraph before;
-        // the first paragraph is keyed by the start sentinel.
-        let key = index == 0 ? DraftID.none : lastNewline
+/// The rows of the paragraph-style list: each key written bare, the stamp
+/// of the last write, and the style in a subblock of its own.
+private func styleRows(_ styles: [(key: WriterID, paragraph: RMPageDraft.Paragraph)]) -> [UInt8] {
+    var rows = RMBinaryWriter()
+    rows.append(varuint: UInt64(styles.count))
 
-        if paragraph.style != nil { styles.append((key, paragraph)) }
+    for (key, paragraph) in styles {
+        rows.appendBareID(key)
+        rows.appendID(index: 1, DraftID.none)
+        var value = RMBinaryWriter()
+        value.appendTag(index: 1, type: .byte1)
+        value.append(paragraph.style ?? 1)
 
-        let last = index == paragraphs.count - 1
-        firstCharacters.append((author, counter))
-
-        if paragraph.text.isEmpty {
-            // An empty paragraph is its newline and nothing else — one
-            // record, so the scalar counters the anchors key on do not
-            // move.
-            appendRecord(text: last ? "" : "\n")
-            lastNewline = chainTail
-        } else {
-            // Opening marks stand beside the chain, pointing right at the
-            // text item — italic first, bold chained onto it, the tablet's
-            // order.
-            let textID: WriterID = (author, counter)
-            var opener = chainTail
-
-            if paragraph.italic { opener = appendMark(3, left: chainTail, right: textID) }
-
-            if paragraph.bold { appendMark(1, left: opener, right: textID) }
-
-            appendRecord(text: paragraph.text)
-            let textTail = chainTail
-            let newlineID: WriterID = last ? DraftID.none : (author, counter)
-
-            // Closing marks hang off the last letter and point at the
-            // newline — bold first, italic after, the nesting the tablet
-            // closes with.
-            switch (paragraph.bold, paragraph.italic) {
-            case (true, true):
-                let italicOff: WriterID = (DraftID.marksAuthor, markCounter + 1)
-                appendMark(2, left: textTail, right: italicOff)
-                appendMark(4, left: textTail, right: newlineID)
-            case (true, false):
-                appendMark(2, left: textTail, right: newlineID)
-            case (false, true):
-                appendMark(4, left: textTail, right: newlineID)
-            case (false, false):
-                break
-            }
-
-            if !last {
-                appendRecord(text: "\n")
-                lastNewline = chainTail
-            }
+        if let second = paragraph.second {
+            value.appendTag(index: 2, type: .byte1)
+            value.append(second)
         }
+
+        if let third = paragraph.third {
+            value.appendTag(index: 3, type: .byte4)
+            value.append(uint32: third)
+        }
+
+        rows.appendBlock(index: 2, value.bytes)
     }
 
+    return rows.bytes
+}
+
+/// `0x07` RootText: the paragraphs, the styles keyed to them, and the box
+/// they are set in.
+///
+/// Hands back two things only this walk knows: how many characters there are,
+/// which `0x0A` has to declare, and the identifier of the first character of
+/// each paragraph, which is what an anchored stroke names.
+private func textBlock(
+    paragraphs: [RMPageDraft.Paragraph],
+    column: RMPageDraft.Column
+) -> (bytes: [UInt8], firstCharacters: [WriterID]) {
+    // The records, one per paragraph, chained by `left`. Face marks are
+    // NOT part of this chain: they stand beside it as a second author's
+    // items (`TextRecords.appendMark`) — the tablet declines to draw the
+    // in-chain spelling.
+    let records = TextRecords(paragraphs)
+
     var itemRows = RMBinaryWriter()
-    itemRows.append(varuint: UInt64(records))
-    itemRows.append(contentsOf: items.bytes)
+    itemRows.append(varuint: UInt64(records.records))
+    itemRows.append(contentsOf: records.items.bytes)
 
     var itemList = RMBinaryWriter()
     itemList.appendBlock(index: 1, itemRows.bytes)
     var itemContainer = RMBinaryWriter()
     itemContainer.appendBlock(index: 1, itemList.bytes)
 
-    var styleRows = RMBinaryWriter()
-    styleRows.append(varuint: UInt64(styles.count))
-
-    for (key, paragraph) in styles {
-        styleRows.appendBareID(key)
-        styleRows.appendID(index: 1, DraftID.none)
-        var value = RMBinaryWriter()
-        value.appendTag(index: 1, type: 0x1)
-        value.append(paragraph.style ?? 1)
-
-        if let second = paragraph.second {
-            value.appendTag(index: 2, type: 0x1)
-            value.append(second)
-        }
-
-        if let third = paragraph.third {
-            value.appendTag(index: 3, type: 0x4)
-            value.append(uint32: third)
-        }
-
-        styleRows.appendBlock(index: 2, value.bytes)
-    }
-
     var styleList = RMBinaryWriter()
-    styleList.appendBlock(index: 1, styleRows.bytes)
+    styleList.appendBlock(index: 1, styleRows(records.styles))
 
     // Both lists share the one subblock — the only place in the format where
     // that happens.
@@ -827,23 +906,23 @@ private func textBlock(
 
     var text = RMBinaryWriter()
     text.appendID(index: 1, DraftID.text)
-    text.appendBlock(index: 2, both.bytes)
+    text.appendBlock(index: RMParser.textItemsTag, both.bytes)
     // The box: the column is centred on the sheet, so it starts half its own
     // width to the left of the middle.
     var position = RMBinaryWriter()
     position.append(double: Double(-column.width / 2))
     position.append(double: 234)
-    text.appendBlock(index: 3, position.bytes)
-    text.appendTag(index: 4, type: 0x4)
+    text.appendBlock(index: RMParser.textPositionTag, position.bytes)
+    text.appendTag(index: RMParser.columnWidthTag, type: .byte4)
     text.append(float: column.width)
     // `tag 5` — the text's settings, whose `tag 1` is the same width once
     // more, stamped. It takes precedence over `tag 4` (`textWidthLegacy`),
     // and the tablet writes it on every typed page.
     var stamped = RMBinaryWriter()
     stamped.appendStamped(index: 1, by: DraftID.widthStamp, float: column.width)
-    text.appendBlock(index: 5, stamped.bytes)
+    text.appendBlock(index: RMParser.textSettingsTag, stamped.bytes)
 
-    return (text.bytes, firstCharacters)
+    return (text.bytes, records.firstCharacters)
 }
 
 /// `0x09` AuthorIds: the page's author against index 1, and the formatting
@@ -883,9 +962,9 @@ private func authorsBlock(_ uuid: UUID, marks marksUUID: UUID?) -> [UInt8] {
 private func migrationBlock() -> [UInt8] {
     var migration = RMBinaryWriter()
     migration.appendID(index: 1, DraftID.text)
-    migration.appendTag(index: 2, type: 0x1)
+    migration.appendTag(index: 2, type: .byte1)
     migration.append(1)  // is_device = yes
-    migration.appendTag(index: 3, type: 0x1)
+    migration.appendTag(index: 3, type: .byte1)
     migration.append(0)  // migratedLegacy = no
     return migration.bytes
 }
@@ -893,15 +972,15 @@ private func migrationBlock() -> [UInt8] {
 /// `0x0A` PageInfo: the counters the tablet keeps per page.
 private func pageInfoBlock(scalars: Int, paragraphs: Int) -> [UInt8] {
     var info = RMBinaryWriter()
-    info.appendTag(index: 1, type: 0x4)
+    info.appendTag(index: 1, type: .byte4)
     info.append(uint32: 1)  // loads
-    info.appendTag(index: 2, type: 0x4)
+    info.appendTag(index: 2, type: .byte4)
     info.append(uint32: 0)  // merges
-    info.appendTag(index: 3, type: 0x4)
+    info.appendTag(index: 3, type: .byte4)
     info.append(uint32: UInt32(scalars))
-    info.appendTag(index: 4, type: 0x4)
+    info.appendTag(index: 4, type: .byte4)
     info.append(uint32: UInt32(paragraphs))
-    info.appendTag(index: 5, type: 0x4)
+    info.appendTag(index: 5, type: .byte4)
     info.append(uint32: 0)  // keyboardCount
     return info.bytes
 }
@@ -930,12 +1009,12 @@ private func sceneInfoBlock(
 
     var scene = RMBinaryWriter()
     scene.appendBlock(index: 1, currentLayer.bytes)
-    scene.appendStamped(index: 2, by: DraftID.none, u8: 1)  // template shown
+    scene.appendStamped(index: RMParser.backgroundVisibleTag, by: DraftID.none, u8: 1)  // template shown
     // The imported document's visibility. A notebook has no PDF underneath
     // and the field decides nothing here; the tablet writes it on its typed
     // pages, so ours carry it too.
-    scene.appendStamped(index: 3, by: DraftID.none, u8: 1)
-    scene.appendBlock(index: 5, size.bytes)
+    scene.appendStamped(index: RMParser.rootDocumentVisibleTag, by: DraftID.none, u8: 1)
+    scene.appendBlock(index: RMParser.paperSizeTag, size.bytes)
 
     // `tag 6` is `extendedContentRect` — an LWW of four `float64`, zeros on
     // a typical page. Ours leaves it out of typed-only pages, keeping them
@@ -950,7 +1029,7 @@ private func sceneInfoBlock(
         scene.appendBlock(index: 6, viewport.bytes)
     }
 
-    scene.appendBlock(index: 7, canvas.bytes)
+    scene.appendBlock(index: RMParser.canvasSizeTag, canvas.bytes)
     scene.appendStamped(index: 8, by: DraftID.canvasStamp, block: canvas.bytes)
     // `tag 9` is the column setting itself — nought, one or two, not the
     // width. It has to name the same column the text box was
@@ -964,7 +1043,7 @@ private func sceneTreeBlock() -> [UInt8] {
     var tree = RMBinaryWriter()
     tree.appendID(index: 1, DraftID.layer)
     tree.appendID(index: 2, DraftID.none)
-    tree.appendTag(index: 3, type: 0x1)
+    tree.appendTag(index: 3, type: .byte1)
     tree.append(1)
     var parent = RMBinaryWriter()
     parent.appendID(index: 1, DraftID.root)
@@ -988,7 +1067,7 @@ private func layerNodeBlock() -> [UInt8] {
     var node = RMBinaryWriter()
     node.appendID(index: 1, DraftID.layer)
     node.appendBlock(index: 2, nodeName("Layer 1"))
-    node.appendStamped(index: 3, by: DraftID.none, u8: 1)
+    node.appendStamped(index: RMParser.visibilityTag, by: DraftID.none, u8: 1)
     return node.bytes
 }
 
@@ -1082,7 +1161,7 @@ private func imageItem(
     after previous: WriterID
 ) -> [UInt8] {
     var value = RMBinaryWriter()
-    value.append(0x07)  // value type: image
+    value.append(RMParser.imageItemType)
     var keyed = RMBinaryWriter()
     keyed.appendID(index: 1, ids.keyStamp)
     keyed.appendBlock(index: 2, image.key)
@@ -1131,7 +1210,7 @@ private func groupItemBlock(
     after previous: WriterID = DraftID.none
 ) -> [UInt8] {
     var value = RMBinaryWriter()
-    value.append(0x02)  // value type: group
+    value.append(RMParser.groupItemType)
     value.appendID(index: 2, node)
 
     return sceneItem(parent: parent, id: item, after: previous, value: value.bytes)

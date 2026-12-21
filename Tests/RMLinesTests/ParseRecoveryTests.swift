@@ -101,6 +101,27 @@ func anUnreadableStrokeIsCounted() throws {
     #expect(page.skippedBlocks == 1, "and the one that did not is counted")
 }
 
+/// A payload that will not read as a block of `type`. Zeros everywhere but
+/// the attachment map, which answers an empty map for a payload without its
+/// list tag: that one gets the tag and a length no block of this size holds.
+private func brokenPayload(for type: UInt8) -> [UInt8] {
+    type == 0x0E ? [0x1C, 0xFF, 0xFF, 0xFF, 0x7F] : [UInt8](repeating: 0, count: 24)
+}
+
+/// Appends one broken block of each type whose parse used to be swallowed
+/// whole — scene tree, tombstone, attachment map, tree node, root text — and
+/// expects it counted with its reason kept for the log line.
+@Test(
+    "A broken tree, tombstone, attachment map, tree node or text block names its failure",
+    arguments: [UInt8(0x01), 0x08, 0x0E, 0x02, 0x07]
+)
+func aBrokenBlockNamesItsFailure(type: UInt8) throws {
+    let bytes = try pageWithOneStroke() + Data(block(type: type, brokenPayload(for: type)))
+    let blocks = try RMParser.readBlocks(bytes)
+    #expect(blocks.otherBlocks == 1, "the broken block is counted")
+    #expect(blocks.firstFailure != nil, "and the log line says why")
+}
+
 /// Writes a page with one image under the given 16-byte key and nothing else, as the writer spells it.
 ///
 /// Not `private`, like the two corruptions below. `RMLinesLogTests` parses the same bytes to check that the loss reaches the process-wide sink, which has to happen in its serialized suite.
@@ -245,7 +266,7 @@ private func tiedTextPage(records: Int) -> Data {
         body.appendID(index: 2, (0, 0))  // id
         body.appendID(index: 3, (0, 0))  // left — the walk's own start
         body.appendID(index: 4, (0, 0))  // right
-        body.appendTag(index: 5, type: 0x4)
+        body.appendTag(index: 5, type: .byte4)
         body.append(uint32: 0)  // nothing deleted: span 0
         var value = RMBinaryWriter()
         value.append(string: "")
@@ -306,7 +327,7 @@ private func treeRecord(_ node: WriterID, inTree: Bool, under parent: WriterID? 
     var body = RMBinaryWriter()
     body.appendID(index: 1, node)
     body.appendID(index: 2, (0, 0))
-    body.appendTag(index: 3, type: 1)
+    body.appendTag(index: 3, type: .byte1)
     body.append(inTree ? 1 : 0)
 
     if inTree, let parent {
@@ -346,7 +367,7 @@ private func staleLink(child: WriterID, id: WriterID) -> [UInt8] {
     body.appendID(index: 2, id)
     body.appendID(index: 3, (0, 0))
     body.appendID(index: 4, (0, 0))
-    body.appendTag(index: 5, type: 4)
+    body.appendTag(index: 5, type: .byte4)
     body.append(uint32: 0)
     var value = RMBinaryWriter()
     value.append(2)
@@ -361,13 +382,13 @@ private func staleLink(child: WriterID, id: WriterID) -> [UInt8] {
 private func minimalStroke(_ id: WriterID, parent: WriterID) -> [UInt8] {
     var value = RMBinaryWriter()
     value.append(0x03)
-    value.appendTag(index: 1, type: 0x4)
+    value.appendTag(index: 1, type: .byte4)
     value.append(uint32: UInt32(PenTool.fineliner2.rawValue))
-    value.appendTag(index: 2, type: 0x4)
+    value.appendTag(index: 2, type: .byte4)
     value.append(uint32: 0)
-    value.appendTag(index: 3, type: 0x8)
+    value.appendTag(index: 3, type: .byte8)
     value.append(double: 1)
-    value.appendTag(index: 4, type: 0x4)
+    value.appendTag(index: 4, type: .byte4)
     value.append(float: 0)
     value.appendBlock(index: 5, [])
     var line = RMBinaryWriter()
@@ -375,7 +396,7 @@ private func minimalStroke(_ id: WriterID, parent: WriterID) -> [UInt8] {
     line.appendID(index: 2, id)
     line.appendID(index: 3, (0, 0))
     line.appendID(index: 4, (0, 0))
-    line.appendTag(index: 5, type: 0x4)
+    line.appendTag(index: 5, type: .byte4)
     line.append(uint32: 0)
     line.appendBlock(index: 6, value.bytes)
     return writerBlock(5, minVersion: 2, currentVersion: 2, line.bytes)
@@ -440,7 +461,7 @@ func itemsUnderACyclicChainAreDrawn() throws {
 /// Parses a scene info block whose size field declares eight bytes but only four follow, and expects no paper size.
 @Test func sceneInfoSizeMustFitInsideTheBlock() throws {
     var info = RMBinaryWriter()
-    info.appendTag(index: 5, type: 0xC)
+    info.appendTag(index: 5, type: .length4)
     info.append(uint32: 8)
     info.append(uint32: 800)
     let bytes = Array(RMParser.header.utf8) + writerBlock(13, info.bytes) + writerBlock(10, [0])

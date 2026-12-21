@@ -54,7 +54,7 @@ private func rootText(_ records: [Record], width: Float = 936, settingsWidth: Fl
         value.append(string: record.text)
 
         if let code = record.code {
-            value.appendTag(index: 2, type: 0x4)
+            value.appendTag(index: 2, type: .byte4)
             value.append(uint32: code)
         }
 
@@ -62,9 +62,9 @@ private func rootText(_ records: [Record], width: Float = 936, settingsWidth: Fl
         item.appendID(index: 2, record.id)
         item.appendID(index: 3, record.left)
         item.appendID(index: 4, (0, 0))
-        item.appendTag(index: 5, type: 0x4)
+        item.appendTag(index: 5, type: .byte4)
         item.append(uint32: record.deleted)
-        item.appendTag(index: 6, type: 0xC)
+        item.appendTag(index: 6, type: .length4)
         item.append(uint32: UInt32(value.bytes.count) + record.overclaim)
         item.append(contentsOf: value.bytes)
         list.appendBlock(index: 0, item.bytes)
@@ -83,7 +83,7 @@ private func rootText(_ records: [Record], width: Float = 936, settingsWidth: Fl
     position.append(double: Double(-width / 2))
     position.append(double: 234)
     text.appendBlock(index: 3, position.bytes)
-    text.appendTag(index: 4, type: 0x4)
+    text.appendTag(index: 4, type: .byte4)
     text.append(float: width)
 
     if let settingsWidth {
@@ -177,25 +177,25 @@ func glyph(
     value.append(1)  // value type: glyph
 
     if !firstLast {
-        value.appendTag(index: 2, type: 0x4)
+        value.appendTag(index: 2, type: .byte4)
         value.append(uint32: 0)
-        value.appendTag(index: 3, type: 0x4)
+        value.appendTag(index: 3, type: .byte4)
         value.append(uint32: 4)
     }
 
-    value.appendTag(index: 4, type: 0x4)
+    value.appendTag(index: 4, type: .byte4)
     value.append(uint32: color)
     value.appendBlock(index: 6, rectangles.bytes)
 
     if firstLast {
         value.appendID(index: 7, (1, 300))
         value.appendID(index: 8, (1, 304))
-        value.appendTag(index: 9, type: 0x1)
+        value.appendTag(index: 9, type: .byte1)
         value.append(1)
     }
 
     if let argb {
-        value.appendTag(index: 10, type: 0x4)
+        value.appendTag(index: 10, type: .byte4)
         value.append(uint32: argb)
     }
 
@@ -204,7 +204,7 @@ func glyph(
     item.appendID(index: 2, id)
     item.appendID(index: 3, (0, 0))
     item.appendID(index: 4, (0, 0))
-    item.appendTag(index: 5, type: 0x4)
+    item.appendTag(index: 5, type: .byte4)
     item.append(uint32: 0)
     item.appendBlock(index: 6, value.bytes)
     return block(type: 0x03, item.bytes)

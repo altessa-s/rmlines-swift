@@ -16,7 +16,7 @@ func cyclicGroups(hidden: Bool, twoNodes: Bool) throws {
         body.appendID(index: 2, id)
         body.appendID(index: 3, (0, 0))
         body.appendID(index: 4, (0, 0))
-        body.appendTag(index: 5, type: 4)
+        body.appendTag(index: 5, type: .byte4)
         body.append(uint32: 0)
         var value = RMBinaryWriter()
         value.append(2)
@@ -35,7 +35,7 @@ func cyclicGroups(hidden: Bool, twoNodes: Bool) throws {
     } else {
         state.appendID(index: 1, (1, 20))
         state.appendID(index: 2, (1, 11))
-        state.appendTag(index: 3, type: 1)
+        state.appendTag(index: 3, type: .byte1)
         state.append(0)
         blockType = 1
     }

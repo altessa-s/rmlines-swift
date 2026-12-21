@@ -61,14 +61,16 @@ struct RMBinaryWriter {
         } while rest != 0
     }
 
-    /// Appends a tag made of a field index and a value type.
-    mutating func appendTag(index: Int, type: UInt8) {
-        append(varuint: UInt64(index) << 4 | UInt64(type))
+    /// Appends a tag made of a field index and a value type — the same
+    /// `TagType` the reader matches against, so that the two halves cannot
+    /// spell one type with two numbers.
+    mutating func appendTag(index: Int, type: RMBinaryReader.TagType) {
+        append(varuint: UInt64(index) << 4 | UInt64(type.rawValue))
     }
 
     /// Appends a tag and an identifier value.
     mutating func appendID(index: Int, _ value: WriterID) {
-        appendTag(index: index, type: 0xF)
+        appendTag(index: index, type: .id)
         append(value.author)
         append(varuint: value.counter)
     }
@@ -86,7 +88,7 @@ struct RMBinaryWriter {
     /// time, the stamp would be the field easiest to leave at the wrong id.
     mutating func appendStamped(index: Int, by stamp: WriterID, u8 value: UInt8) {
         appendStamped(index: index, by: stamp) {
-            $0.appendTag(index: 2, type: 0x1)
+            $0.appendTag(index: 2, type: .byte1)
             $0.append(value)
         }
     }
@@ -94,7 +96,7 @@ struct RMBinaryWriter {
     /// Appends a float field with the stamp of its last write.
     mutating func appendStamped(index: Int, by stamp: WriterID, float value: Float) {
         appendStamped(index: index, by: stamp) {
-            $0.appendTag(index: 2, type: 0x4)
+            $0.appendTag(index: 2, type: .byte4)
             $0.append(float: value)
         }
     }
@@ -134,7 +136,7 @@ struct RMBinaryWriter {
 
     /// A tagged subblock: the tag, the length of what follows, and the bytes.
     mutating func appendBlock(index: Int, _ body: [UInt8]) {
-        appendTag(index: index, type: 0xC)
+        appendTag(index: index, type: .length4)
         append(uint32: UInt32(body.count))
         append(contentsOf: body)
     }
