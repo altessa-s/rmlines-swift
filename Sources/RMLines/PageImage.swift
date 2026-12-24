@@ -13,11 +13,16 @@ public struct PageImage: Sendable, Hashable {
     /// of the texture it pins there. The texture coordinates run 0…1, so the
     /// quad can crop the image as well as move and scale it.
     public struct Vertex: Sendable, Hashable {
+        /// Horizontal position of the corner on the sheet.
         public let x: Double
+        /// Vertical position of the corner on the sheet.
         public let y: Double
+        /// Horizontal coordinate of the corner within the image.
         public let u: Double
+        /// Vertical coordinate of the corner within the image.
         public let v: Double
 
+        /// Creates a vertex.
         public init(x: Double, y: Double, u: Double, v: Double) {
             self.x = x
             self.y = y
@@ -43,6 +48,7 @@ public struct PageImage: Sendable, Hashable {
     /// fields of `0x02`.
     public let anchor: TextAnchor?
 
+    /// Creates an image placement.
     public init(file: String, vertices: [Vertex], strokesBefore: Int, anchor: TextAnchor? = nil) {
         self.file = file
         self.vertices = vertices

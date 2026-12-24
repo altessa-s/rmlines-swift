@@ -6,6 +6,7 @@ import CoreGraphics
 
 /// A parsed notebook page.
 public struct RMPage: Sendable, Hashable {
+    /// The strokes in drawing order.
     public let strokes: [Stroke]
     /// Marker over the text of an imported PDF. Empty on a notebook, which
     /// has no text layer to highlight.
@@ -44,6 +45,7 @@ public struct RMPage: Sendable, Hashable {
     /// captures carries nothing else — unread, it comes out blank.
     public let images: [PageImage]
 
+    /// Creates a page.
     public init(
         strokes: [Stroke],
         skippedBlocks: Int,

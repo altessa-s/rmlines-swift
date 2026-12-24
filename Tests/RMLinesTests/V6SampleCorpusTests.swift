@@ -20,12 +20,15 @@ import Testing
 
 /// What the parser reads out of a sample.
 private struct Expected {
+    /// The expected number of strokes.
     var strokes = 0
+    /// The expected number of highlights.
     var highlights = 0
     /// The typed lines, when the page has text; nil for ink-only pages.
     var lines: [String]?
 }
 
+/// The expected content of each sample page.
 private let corpus: [String: Expected] = [
     "Bold_Heading_Bullet_Normal.rm": Expected(
         lines: ["A", "new line", "B is a letter of the alphabet", "C"]
@@ -50,6 +53,7 @@ private let corpus: [String: Expected] = [
     "test-crdt-ordering.rm": Expected(lines: ["A12_Z"]),
 ]
 
+/// Lists the `.rm` files in the bundled v6 samples directory, sorted by name.
 private func sampleURLs() throws -> [URL] {
     let directory = try #require(Bundle.module.resourceURL)
         .appendingPathComponent("Fixtures/v6-samples")
@@ -59,12 +63,15 @@ private func sampleURLs() throws -> [URL] {
         .sorted { $0.lastPathComponent < $1.lastPathComponent }
 }
 
+/// Parses every bundled sample and expects the stroke, highlight and text counts listed in `corpus`, no images and no skipped blocks.
 @Test func sampleCorpusParsesToWhatItHolds() throws {
     let urls = try sampleURLs()
     #expect(Set(urls.map(\.lastPathComponent)) == Set(corpus.keys))
     for url in urls {
         let name = url.lastPathComponent
+
         guard let expected = corpus[name] else { continue }
+
         let page = try RMParser.parsePage(Data(contentsOf: url))
         #expect(page.strokes.count == expected.strokes, "\(name)")
         #expect(page.highlights.count == expected.highlights, "\(name)")
@@ -76,9 +83,9 @@ private func sampleURLs() throws -> [URL] {
     }
 }
 
-// The sample's name promises the four styles in order; our decoding of the
-// style codes has to land on the same four. This crosses two independent
-// readings: theirs of what the tablet wrote, ours of what the codes mean.
+/// Parses `Bold_Heading_Bullet_Normal` and expects the raw styles bold, heading, bullet and plain in that order, as the sample's name says.
+///
+/// This crosses two independent readings: the sample author's of what the tablet wrote, and ours of what the codes mean.
 @Test func paragraphStylesMatchTheSampleName() throws {
     let url = try #require(
         sampleURLs().first { $0.lastPathComponent == "Bold_Heading_Bullet_Normal.rm" }
@@ -90,8 +97,7 @@ private func sampleURLs() throws -> [URL] {
     #expect(text.formats[3]?.raw == 1)  // plain
 }
 
-// Bold and italic fences survive a page whose text moved around: the
-// `Normal_A_stroke_2_layers_v3.3.2` sample carries two lines with face runs.
+/// Parses `Normal_A_stroke_2_layers_v3.3.2`, whose text moved, and expects face runs on exactly two lines.
 @Test func faceRunsSurviveMovedText() throws {
     let url = try #require(
         sampleURLs().first { $0.lastPathComponent == "Normal_A_stroke_2_layers_v3.3.2.rm" }

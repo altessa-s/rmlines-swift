@@ -12,6 +12,7 @@ import Testing
 // with either — keeping the page's place, filing it in the journal once —
 // belongs to the layer that holds documents; here it is only the reading.
 
+/// Reads the version number from versions 3, 5, 6 and 7 headers, including one no known format uses.
 @Test("The version is read out of the header rather than matched against a list")
 func headerCarriesItsVersion() {
     #expect(RMParser.version(inHeader: "reMarkable .lines file, version=3          ") == 3)
@@ -22,6 +23,7 @@ func headerCarriesItsVersion() {
     #expect(RMParser.version(inHeader: "reMarkable .lines file, version=7          ") == 7)
 }
 
+/// Passes a non-header text, a header with an empty version and a PDF header, and expects no version for each.
 @Test("Bytes that are not a page header carry no version")
 func aStrangeHeaderHasNoVersion() {
     #expect(RMParser.version(inHeader: "reMarkable lines with selections and layers") == nil)
@@ -29,6 +31,7 @@ func aStrangeHeaderHasNoVersion() {
     #expect(RMParser.version(inHeader: "%PDF-1.4") == nil)
 }
 
+/// Parses version 3 and 5 pages and expects `unsupportedVersion` carrying that number.
 @Test("An older page is refused by its version, not as an unrecognisable file")
 func olderPagesAreRefusedByVersion() {
     for version in [3, 5] {
@@ -38,6 +41,7 @@ func olderPagesAreRefusedByVersion() {
     }
 }
 
+/// Parses bytes with a non-header prefix and expects `unsupportedFormat` rather than a version error.
 @Test("A header of no known shape stays an unrecognised format")
 func strangeBytesStayUnrecognised() {
     // The distinction is the point: the app tells the user "an older format"
@@ -57,6 +61,7 @@ private func oldPage(version: Int) -> Data {
     Data("\(RMParser.headerPrefix)\(version)          ".utf8)
 }
 
+/// Replaces the last header byte of a version 6 page with `?` and expects `unsupportedFormat` with the first 32 characters.
 @Test func damagedVersionSixHeaderReportsItsFormat() {
     let header = String(RMParser.header.dropLast()) + "?"
     #expect(throws: ParseError.unsupportedFormat(String(header.prefix(32)))) {

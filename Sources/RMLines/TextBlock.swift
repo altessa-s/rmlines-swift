@@ -11,6 +11,7 @@ public struct TextBlock: Sendable, Hashable {
     /// Where the text begins, in the page's own coordinates: x counted from
     /// the middle of the sheet, y growing downwards.
     public let originX: Double
+    /// The vertical position where the text starts.
     public let originY: Double
     /// The lines as they read, already in document order.
     public let lines: [String]
@@ -25,6 +26,7 @@ public struct TextBlock: Sendable, Hashable {
     /// origin holds only while the column is centred on the sheet.
     public let columnWidth: Double?
 
+    /// Creates a block of typed text.
     public init(
         originX: Double,
         originY: Double,

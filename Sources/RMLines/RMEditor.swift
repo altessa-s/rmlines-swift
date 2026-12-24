@@ -50,10 +50,12 @@ public enum RMEditor {
     /// hold every item it held except the erased ones.
     public static func erasing(_ ids: Set<SceneItemID>, in page: Data) throws -> Data {
         guard !ids.isEmpty else { return page }
+
         let original = try RMParser.parsePage(page)
 
         var reader = RMBinaryReader(page)
         let header = try reader.readBytes(RMParser.header.utf8.count)
+
         guard String(decoding: header, as: UTF8.self) == RMParser.header else {
             // The parse above already said which; this cannot be reached
             // with a page it accepted.
@@ -63,6 +65,7 @@ public enum RMEditor {
         var output = Data(header)
         output.reserveCapacity(page.count)
         var erased: Set<SceneItemID> = []
+
         while reader.remaining >= 8 {
             let blockStart = reader.offset
             let blockLength = Int(try reader.readUInt32())
@@ -72,10 +75,12 @@ public enum RMEditor {
             let blockType = try reader.readUInt8()
             let bodyStart = reader.offset
             let blockEnd = bodyStart + blockLength
+
             guard blockEnd <= reader.count else { throw ParseError.unexpectedEndOfData }
 
             if blockType == RMParser.sceneLineItemBlock || blockType == RMParser.sceneGlyphItemBlock,
-               let kept = try tombstone(of: &reader, before: blockEnd, erasing: ids) {
+                let kept = try tombstone(of: &reader, before: blockEnd, erasing: ids)
+            {
                 erased.insert(kept.id)
                 let body = page[(page.startIndex + bodyStart)..<(page.startIndex + kept.deletedAt)]
                 output.appendLittleEndian(UInt32(body.count + 4))
@@ -85,13 +90,17 @@ public enum RMEditor {
             } else {
                 output.append(page[(page.startIndex + blockStart)..<(page.startIndex + blockEnd)])
             }
+
             try reader.seek(to: blockEnd)
         }
+
         // Fewer bytes than a block header: not a block, and not ours to drop.
         output.append(page[(page.startIndex + reader.offset)...])
 
         let missing = ids.subtracting(erased)
+
         guard missing.isEmpty else { throw EditError.itemsNotFound(missing) }
+
         try verify(output, against: original, erased: erased)
         return output
     }
@@ -111,11 +120,14 @@ public enum RMEditor {
     public static func highlighterItems(in page: Data) throws -> Set<SceneItemID> {
         let blocks = try RMParser.readBlocks(page)
         let lost = blocks.unreadableStrokes + blocks.otherBlocks
+
         guard lost == 0 else { throw EditError.incompletePage(lost) }
+
         let tree = RMParser.TreeState(blocks.treeEvents)
         let removed = tree.excludedNodes(in: blocks.items)
 
         var ids: Set<SceneItemID> = []
+
         for item in blocks.items where item.deleted == 0 && !removed.contains(item.parent) {
             switch item.content {
             case .stroke(let stroke) where stroke.tool?.isHighlighter == true:
@@ -126,6 +138,7 @@ public enum RMEditor {
                 break
             }
         }
+
         return ids
     }
 
@@ -142,14 +155,18 @@ public enum RMEditor {
         // about: the parse that ran first counted it, and it goes out as it
         // came in.
         guard let preamble = try? RMParser.parsePreamble(&reader) else { return nil }
+
         // The preamble ends with the four bytes of the deleted length.
         let deletedAt = reader.offset - 4
         let id = SceneItemID(preamble.id)
+
         guard ids.contains(id) else { return nil }
+
         // Already a tombstone — erased, or a range of erased items — is not
         // a living item, and the request that named it is not about this
         // page as it is.
         guard preamble.deleted == 0, reader.matchValue(before: end) else { return nil }
+
         return (id, deletedAt)
     }
 
@@ -157,18 +174,22 @@ public enum RMEditor {
     /// from.
     private static func verify(_ edited: Data, against original: RMPage, erased: Set<SceneItemID>) throws {
         let page: RMPage
+
         do {
             page = try RMParser.parsePage(edited)
         } catch {
             throw EditError.unverified("the edited page does not parse: \(error)")
         }
+
         guard page.skippedBlocks == original.skippedBlocks else {
             throw EditError.unverified(
                 "the edited page skips \(page.skippedBlocks) blocks, the original \(original.skippedBlocks)"
             )
         }
+
         let before = identifiers(of: original)
         let after = identifiers(of: page)
+
         guard after == before.filter({ $0.map { !erased.contains($0) } ?? true }) else {
             throw EditError.unverified("the edited page does not hold what the original held less the erased")
         }
@@ -180,22 +201,25 @@ public enum RMEditor {
     }
 }
 
-// Equality spelled out rather than synthesised, for the reason
-// `ParseError`'s is: a `@frozen` enum compared through the derived witness
-// fails to link against the binary framework in a debug build.
+/// Equality spelled out rather than synthesised, for the reason
+/// `ParseError`'s is: a `@frozen` enum compared through the derived witness
+/// fails to link against the binary framework in a debug build.
 extension RMEditor.EditError {
+    /// Whether both errors are the same case with the same payload.
     public static func == (a: RMEditor.EditError, b: RMEditor.EditError) -> Bool {
         switch (a, b) {
-        case let (.itemsNotFound(x), .itemsNotFound(y)): x == y
-        case let (.unverified(x), .unverified(y)): x == y
-        case let (.incompletePage(x), .incompletePage(y)): x == y
+        case (.itemsNotFound(let x), .itemsNotFound(let y)): x == y
+        case (.unverified(let x), .unverified(let y)): x == y
+        case (.incompletePage(let x), .incompletePage(let y)): x == y
         default: false
         }
     }
 }
 
-private extension Data {
-    mutating func appendLittleEndian(_ value: UInt32) {
+/// Little-endian appending for the editor's output.
+extension Data {
+    /// Appends the four bytes of a little-endian `UInt32`.
+    fileprivate mutating func appendLittleEndian(_ value: UInt32) {
         Swift.withUnsafeBytes(of: value.littleEndian) { append(contentsOf: $0) }
     }
 }

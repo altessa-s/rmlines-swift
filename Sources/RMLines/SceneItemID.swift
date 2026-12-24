@@ -13,9 +13,12 @@
 /// Spelled `author:counter` as a string, for a consumer that has to carry
 /// it without knowing this type.
 public struct SceneItemID: Hashable, Sendable, Codable, CustomStringConvertible {
+    /// The author index.
     public let author: UInt8
+    /// The counter of the author's edits.
     public let counter: UInt64
 
+    /// Creates an identifier.
     public init(author: UInt8, counter: UInt64) {
         self.author = author
         self.counter = counter
@@ -25,15 +28,19 @@ public struct SceneItemID: Hashable, Sendable, Codable, CustomStringConvertible 
     /// anything else.
     public init?(_ string: String) {
         let parts = string.split(separator: ":", omittingEmptySubsequences: false)
+
         guard parts.count == 2,
-              let author = UInt8(parts[0]),
-              let counter = UInt64(parts[1])
+            let author = UInt8(parts[0]),
+            let counter = UInt64(parts[1])
         else { return nil }
+
         self.init(author: author, counter: counter)
     }
 
+    /// The identifier as `author:counter`.
     public var description: String { "\(author):\(counter)" }
 
+    /// Creates an identifier from the parser's CRDT identifier.
     init(_ id: CrdtID) {
         self.init(author: id.author, counter: id.counter)
     }

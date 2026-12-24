@@ -16,6 +16,7 @@ public struct Highlight: Sendable, Hashable {
     /// The bands, in the page's own coordinates — the same space the strokes
     /// live in.
     public let rectangles: [CGRect]
+    /// The colour of the highlighter.
     public let color: PenColor
     /// The explicit colour, when the file carries one, as on a stroke: where
     /// it is set it wins over `color`.
@@ -29,6 +30,7 @@ public struct Highlight: Sendable, Hashable {
     /// `nil` for a highlight that was never read out of a page.
     public let id: SceneItemID?
 
+    /// Creates a highlight.
     public init(
         rectangles: [CGRect],
         color: PenColor,

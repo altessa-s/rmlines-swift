@@ -4,6 +4,7 @@
 
 import Foundation
 import Testing
+
 @testable import RMLines
 
 // Where a stroke's coordinates are counted from. The format reserves two
@@ -12,6 +13,7 @@ import Testing
 // before any font or column width is known, which is why it is tested here
 // and not with the renderer that draws the result.
 
+/// Resolves the start and end sentinels and an unknown ID on a four-line layout and expects the first line's start, the last line's end and nil, plus a text ending in newlines anchoring after its last Return.
 @Test("Handwriting anchored to the end of the text goes below it")
 func endSentinelAnchorsToTheLastLine() {
     // The format reserves two identifiers for "before the text" and "after
@@ -65,6 +67,7 @@ func endSentinelAnchorsToTheLastLine() {
     )
 }
 
+/// Resolves the end sentinel on twenty empty lines and expects paragraph 18, offset 1.
 @Test("A text of nothing but newlines ends where its last Return stands")
 func endSentinelOnEmptyParagraphsGoesToTheBottom() {
     // Nineteen Returns and no letter, with handwriting anchored to
@@ -86,6 +89,7 @@ func endSentinelOnEmptyParagraphsGoesToTheBottom() {
     )
 }
 
+/// Resolves the end sentinel on a layout with no lines and with one empty line and expects paragraph 0, offset 0 in both.
 @Test("No text at all ends where it starts")
 func endSentinelOnNoTextStaysAtTheStart() {
     // Both shapes of "nothing typed": no lines, and the single empty line
@@ -107,6 +111,7 @@ func endSentinelOnNoTextStaysAtTheStart() {
     }
 }
 
+/// Looks up sentinel counters under authors 0, 1 and 2 and expects only author 0 to get the boundary anchor; other authors use the stored place or nil.
 @Test func boundaryAnchorsBelongToAuthorZero() {
     let start = RMParser.TextLayout.startSentinel
     let end = RMParser.TextLayout.endSentinel

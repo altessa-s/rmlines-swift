@@ -36,7 +36,9 @@ public enum RMLinesLog {
     /// `@unknown default`.
     @frozen
     public enum Level: Sendable {
+        /// Detail for diagnosing a file.
         case debug
+        /// Something the parser could not read.
         case error
     }
 
@@ -57,6 +59,7 @@ public enum RMLinesLog {
         replace(with: nil)
     }
 
+    /// Swaps the installed sink and releases the previous one.
     private static func replace(with sink: Sink?) {
         // Releasing a closure can run host deinitializers that call the logger.
         var retired = sink
@@ -66,10 +69,12 @@ public enum RMLinesLog {
 
     // MARK: - What the parser calls
 
+    /// Reports a failure through the sink, if any.
     static func error(_ message: @autoclosure () -> String) {
         write(.error, message)
     }
 
+    /// Reports a diagnostic line through the sink, if any.
     static func debug(_ message: @autoclosure () -> String) {
         write(.debug, message)
     }
@@ -79,8 +84,10 @@ public enum RMLinesLog {
     /// which is what makes a `debug` line on a hot parsing path free.
     private static func write(_ level: Level, _ message: () -> String) {
         guard let sink = installed.withLock({ $0 }) else { return }
+
         sink(level, message())
     }
 
+    /// The sink the host installed, or `nil`.
     private static let installed = Mutex<Sink?>(nil)
 }

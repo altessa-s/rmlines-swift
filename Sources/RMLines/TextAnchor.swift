@@ -31,6 +31,7 @@ public struct TextAnchor: Sendable, Hashable {
     /// to a tenth of a unit and differ in y.
     public let originX: Double?
 
+    /// Creates an anchor.
     public init(paragraph: Int, offset: Int, originX: Double? = nil) {
         self.paragraph = paragraph
         self.offset = offset

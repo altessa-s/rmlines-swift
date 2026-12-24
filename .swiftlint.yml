@@ -21,15 +21,15 @@ excluded:
   # named only so that nobody adds it later thinking it was forgotten.
 
 disabled_rules:
-  # Size and complexity, the whole family. A binary format of this many records
-  # is long because the thing it describes is long, and the two long files are
+  # swift-format puts the brace of a multi-line condition or signature on its
+  # own line, which this rule rejects. The formatter decides layout.
+  - opening_brace
+  # Size, the rest of the family. A binary format of this many records is
+  # long because the thing it describes is long, and the two long files are
   # the shape the package asks for rather than a defect that survived review:
   #
   #   file_length              RMParser and RMWriter
   #   type_body_length         the RMParser namespace itself
-  #   function_body_length     the block parsers, textBlock, RMWriter.page
-  #   cyclomatic_complexity    the block parsers: the format's branches are
-  #                            the function's
   #   function_parameter_count anchoredGroupBlocks — six fields of one record,
   #                            and a struct per record would be a type nobody
   #                            reads
@@ -37,11 +37,12 @@ disabled_rules:
   #                            SceneItem and nowhere else
   #
   # A rule that fires again and again on deliberate work trains people to read
-  # past it, and then it is not there for the case that matters.
+  # past it, and then it is not there for the case that matters. The length
+  # and the branching of one function are not in that list: the block parsers
+  # are split by the fields they read, and a function that grows past the
+  # limits below is new work to look at.
   - file_length
   - type_body_length
-  - function_body_length
-  - cyclomatic_complexity
   - function_parameter_count
   - nesting
 
@@ -102,6 +103,18 @@ identifier_name:
 # Four is where a tuple stops being readable and wants a name.
 large_tuple:
   warning: 3
+
+# Counted without comments and blank lines, which in this package are most of
+# a parser's height.
+function_body_length:
+  warning: 100
+  error: 200
+
+# The format's branches are a parser's, but twenty of them in one function
+# is two fields that want a function each.
+cyclomatic_complexity:
+  warning: 20
+  error: 40
 
 # Prose is exempt — the long explanations above declarations are the point of
 # this package, and wrapping them to a column would only make them worse. What

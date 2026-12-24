@@ -5,6 +5,7 @@
 import CoreGraphics
 import Foundation
 import Testing
+
 @testable import RMLines
 
 // `RMPage.with(templateName:)` rebuilds the whole page around one new field,
@@ -13,13 +14,15 @@ import Testing
 // would go the same way with nothing to say so. This is the something that
 // says so.
 
+/// Builds a page with every field set to a non-default value, so a field dropped by a copy is noticed.
 private func fullPage(templateName: String? = nil) -> RMPage {
     RMPage(
         strokes: [
-            Stroke(tool: .fineliner2, color: .red, thicknessScale: 2,
-                   points: [StrokePoint(x: 1, y: 2, width: 3, pressure: 4)],
-                   argb: 0xFF00_FF00,
-                   anchor: TextAnchor(paragraph: 1, offset: 2, originX: -3)),
+            Stroke(
+                tool: .fineliner2, color: .red, thicknessScale: 2,
+                points: [StrokePoint(x: 1, y: 2, width: 3, pressure: 4)],
+                argb: 0xFF00_FF00,
+                anchor: TextAnchor(paragraph: 1, offset: 2, originX: -3))
         ],
         skippedBlocks: 7,
         templateName: templateName,
@@ -34,18 +37,21 @@ private func fullPage(templateName: String? = nil) -> RMPage {
         ),
         anchoredStrokes: 5,
         highlights: [
-            Highlight(rectangles: [CGRect(x: 1, y: 2, width: 3, height: 4)],
-                      color: .yellow, argb: 0xFFFF_FF00, text: "marked"),
+            Highlight(
+                rectangles: [CGRect(x: 1, y: 2, width: 3, height: 4)],
+                color: .yellow, argb: 0xFFFF_FF00, text: "marked")
         ],
         images: [
-            PageImage(file: "a.png",
-                      vertices: [PageImage.Vertex(x: 1, y: 2, u: 0, v: 1)],
-                      strokesBefore: 1,
-                      anchor: TextAnchor(paragraph: 0, offset: 1)),
+            PageImage(
+                file: "a.png",
+                vertices: [PageImage.Vertex(x: 1, y: 2, u: 0, v: 1)],
+                strokesBefore: 1,
+                anchor: TextAnchor(paragraph: 0, offset: 1))
         ]
     )
 }
 
+/// Stamps a template name on a full page and expects every other field unchanged, and `nil` to clear the name.
 @Test("Stamping a template changes the template and carries everything else")
 func withTemplateNameLosesNothing() {
     let stamped = fullPage().with(templateName: "Grid")
@@ -55,6 +61,7 @@ func withTemplateNameLosesNothing() {
     #expect(fullPage(templateName: "Grid").with(templateName: nil) == fullPage())
 }
 
+/// Counts the stored fields of `RMPage` and expects 10, so a new field forces an update of `with(templateName:)`.
 @Test("A field added to the page has to be added to with(templateName:) as well")
 func theFieldCountIsWatched() {
     // Not a style rule: the only way `with(templateName:)` can be wrong is by
