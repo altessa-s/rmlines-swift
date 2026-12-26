@@ -2,6 +2,7 @@
 // Use of this source code is governed by an MIT-style license that can be
 // found in the LICENSE file.
 
+internal import CRMLines
 import Foundation
 
 /// Edits made to a page the tablet wrote, in place.
@@ -51,64 +52,18 @@ public enum RMEditor {
     public static func erasing(_ ids: Set<SceneItemID>, in page: Data) throws -> Data {
         guard !ids.isEmpty else { return page }
 
-        let original = try RMParser.parsePage(page)
+        guard !page.isEmpty else { throw ParseError.unexpectedEndOfData }
 
-        var reader = RMBinaryReader(page)
-        let header = try reader.readBytes(RMParser.header.utf8.count)
+        let wanted = Array(ids)
 
-        guard String(decoding: header, as: UTF8.self) == RMParser.header else {
-            // The parse above already said which; this cannot be reached
-            // with a page it accepted.
-            throw ParseError.unsupportedFormat(String(decoding: header.prefix(32), as: UTF8.self))
+        switch erase(wanted, in: page) {
+        case .success(let edited):
+            return edited
+        case .failure(let failure):
+            throw failure.editError { missing(of: wanted, in: page, count: failure.error.value) }
         }
-
-        var output = Data(header)
-        output.reserveCapacity(page.count)
-        var erased: Set<SceneItemID> = []
-
-        while reader.remaining >= 8 {
-            let blockStart = reader.offset
-            let blockLength = Int(try reader.readUInt32())
-            let unknown = try reader.readUInt8()
-            let minVersion = try reader.readUInt8()
-            let currentVersion = try reader.readUInt8()
-            let blockType = try reader.readUInt8()
-            let bodyStart = reader.offset
-            let blockEnd = bodyStart + blockLength
-
-            guard blockEnd <= reader.count else { throw ParseError.unexpectedEndOfData }
-
-            if blockType == RMParser.sceneLineItemBlock || blockType == RMParser.sceneGlyphItemBlock,
-                let kept = try tombstone(of: &reader, before: blockEnd, erasing: ids)
-            {
-                erased.insert(kept.id)
-                let body = page[(page.startIndex + bodyStart)..<(page.startIndex + kept.deletedAt)]
-                output.appendLittleEndian(UInt32(body.count + 4))
-                output.append(contentsOf: [unknown, minVersion, currentVersion, blockType])
-                output.append(body)
-                output.appendLittleEndian(UInt32(1))
-            } else {
-                output.append(page[(page.startIndex + blockStart)..<(page.startIndex + blockEnd)])
-            }
-
-            try reader.seek(to: blockEnd)
-        }
-
-        // Fewer bytes than a block header: not a block, and not ours to drop.
-        output.append(page[(page.startIndex + reader.offset)...])
-
-        let missing = ids.subtracting(erased)
-
-        guard missing.isEmpty else { throw EditError.itemsNotFound(missing) }
-
-        try verify(output, against: original, erased: erased)
-        return output
     }
 
-    /// Every living mark of the highlighter on a page: its strokes, on
-    /// every layer — a layer hidden on the tablet included, since showing it
-    /// again would bring them back — and its highlights over a text layer.
-    ///
     /// What an erase of "everything the marker did" takes. `RMPage` cannot
     /// answer it: the page is what is drawn, and a hidden layer's strokes
     /// are left out of it. Strokes on a layer taken out of the tree are
@@ -118,86 +73,66 @@ public enum RMEditor {
     /// answered in part (`EditError.incompletePage`): the block lost may be
     /// a mark, and "every mark" less one is not every mark.
     public static func highlighterItems(in page: Data) throws -> Set<SceneItemID> {
-        let blocks = try RMParser.readBlocks(page)
-        let lost = blocks.unreadableStrokes + blocks.otherBlocks
+        guard !page.isEmpty else { throw ParseError.unexpectedEndOfData }
 
-        guard lost == 0 else { throw EditError.incompletePage(lost) }
+        var error = rm_error()
+        var ids: UnsafeMutablePointer<rm_item_id>?
+        var count = 0
+        let status = page.withUnsafeBytes { raw in
+            rm_highlighter_items(raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &ids, &count, &error)
+        }
 
-        let tree = RMParser.TreeState(blocks.treeEvents)
-        let removed = tree.excludedNodes(in: blocks.items)
+        guard status == RM_OK else { throw CFailure(error: error).editError { [] } }
 
-        var ids: Set<SceneItemID> = []
+        defer { rm_item_ids_free(ids) }
 
-        for item in blocks.items where item.deleted == 0 && !removed.contains(item.parent) {
-            switch item.content {
-            case .stroke(let stroke) where stroke.tool?.isHighlighter == true:
-                ids.insert(SceneItemID(item.id))
-            case .highlight:
-                ids.insert(SceneItemID(item.id))
-            default:
-                break
+        return Set(RMPage.buffer(ids, count).map(SceneItemID.init))
+    }
+
+    /// Which of `ids` the page does not hold, found by halves: an erase of a
+    /// part is refused as not found exactly when the part holds a missing
+    /// one. rmlines-lib counts the missing (`count`) but names only as many
+    /// as its message holds, and the search stops once that many are found.
+    private static func missing(of ids: [SceneItemID], in page: Data, count: Int) -> Set<SceneItemID> {
+        var found: Set<SceneItemID> = []
+        var parts = [ids[...]]
+
+        while found.count < count, let part = parts.popLast() {
+            guard case .failure(let refused) = erase(Array(part), in: page),
+                refused.error.status == RM_ERR_ITEMS_NOT_FOUND
+            else { continue }
+
+            if part.count == 1 {
+                found.formUnion(part)
+            } else {
+                let middle = part.startIndex + part.count / 2
+                parts += [part[middle...], part[..<middle]]
             }
         }
 
-        return ids
+        return found
     }
 
-    /// Where a living item's deleted length stands in the page, when the
-    /// block the reader is at is one of `ids`; `nil` for any other block.
-    /// The reader is left wherever the look took it — the caller seeks to
-    /// the block's end.
-    private static func tombstone(
-        of reader: inout RMBinaryReader,
-        before end: Int,
-        erasing ids: Set<SceneItemID>
-    ) throws -> (id: SceneItemID, deletedAt: Int)? {
-        // A block whose preamble does not read is not one we were asked
-        // about: the parse that ran first counted it, and it goes out as it
-        // came in.
-        guard let preamble = try? RMParser.parsePreamble(&reader) else { return nil }
-
-        // The preamble ends with the four bytes of the deleted length.
-        let deletedAt = reader.offset - 4
-        let id = SceneItemID(preamble.id)
-
-        guard ids.contains(id) else { return nil }
-
-        // Already a tombstone — erased, or a range of erased items — is not
-        // a living item, and the request that named it is not about this
-        // page as it is.
-        guard preamble.deleted == 0, reader.matchValue(before: end) else { return nil }
-
-        return (id, deletedAt)
-    }
-
-    /// The edited page read back and held against the page it was made
-    /// from.
-    private static func verify(_ edited: Data, against original: RMPage, erased: Set<SceneItemID>) throws {
-        let page: RMPage
-
-        do {
-            page = try RMParser.parsePage(edited)
-        } catch {
-            throw EditError.unverified("the edited page does not parse: \(error)")
+    /// The page with `ids` erased by rmlines-lib, or what it refused.
+    private static func erase(_ ids: [SceneItemID], in page: Data) -> Result<Data, CFailure> {
+        let cIDs = ids.map(\.rmID)
+        var error = rm_error()
+        var bytes: UnsafeMutablePointer<UInt8>?
+        var size = 0
+        let status = page.withUnsafeBytes { raw in
+            cIDs.withUnsafeBufferPointer { list in
+                rm_erase_items(
+                    raw.bindMemory(to: UInt8.self).baseAddress, raw.count, list.baseAddress, list.count,
+                    &bytes, &size, &error
+                )
+            }
         }
 
-        guard page.skippedBlocks == original.skippedBlocks else {
-            throw EditError.unverified(
-                "the edited page skips \(page.skippedBlocks) blocks, the original \(original.skippedBlocks)"
-            )
-        }
+        guard status == RM_OK, let bytes else { return .failure(CFailure(error: error)) }
 
-        let before = identifiers(of: original)
-        let after = identifiers(of: page)
+        defer { rm_bytes_free(bytes) }
 
-        guard after == before.filter({ $0.map { !erased.contains($0) } ?? true }) else {
-            throw EditError.unverified("the edited page does not hold what the original held less the erased")
-        }
-    }
-
-    /// Every stroke and highlight the page shows, by identifier, in order.
-    private static func identifiers(of page: RMPage) -> [SceneItemID?] {
-        page.strokes.map(\.id) + page.highlights.map(\.id)
+        return .success(Data(bytes: bytes, count: size))
     }
 }
 
@@ -213,13 +148,5 @@ extension RMEditor.EditError {
         case (.incompletePage(let x), .incompletePage(let y)): x == y
         default: false
         }
-    }
-}
-
-/// Little-endian appending for the editor's output.
-extension Data {
-    /// Appends the four bytes of a little-endian `UInt32`.
-    fileprivate mutating func appendLittleEndian(_ value: UInt32) {
-        Swift.withUnsafeBytes(of: value.littleEndian) { append(contentsOf: $0) }
     }
 }

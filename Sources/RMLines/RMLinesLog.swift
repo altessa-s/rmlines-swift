@@ -2,6 +2,7 @@
 // Use of this source code is governed by an MIT-style license that can be
 // found in the LICENSE file.
 
+internal import CRMLines
 import Synchronization
 
 /// Where the parser's diagnostics go.
@@ -63,31 +64,27 @@ public enum RMLinesLog {
     private static func replace(with sink: Sink?) {
         // Releasing a closure can run host deinitializers that call the logger.
         var retired = sink
-        installed.withLock { swap(&$0, &retired) }
+        installed.withLock { current in
+            swap(&current, &retired)
+
+            // Under the lock, so two installs in a race leave rmlines-lib
+            // in step with the sink that won.
+            if current == nil {
+                rm_log_silence()
+            } else {
+                rm_log_install(forward, nil)
+            }
+        }
         withExtendedLifetime(retired) {}
     }
 
-    // MARK: - What the parser calls
+    /// The sink rmlines-lib calls: hands each line to the installed sink.
+    private static let forward: rm_log_sink = { level, message, _ in
+        guard let message, let sink = installed.withLock({ $0 }) else { return }
 
-    /// Reports a failure through the sink, if any.
-    static func error(_ message: @autoclosure () -> String) {
-        write(.error, message)
+        sink(level == RM_LOG_ERROR ? .error : .debug, String(cString: message))
     }
 
-    /// Reports a diagnostic line through the sink, if any.
-    static func debug(_ message: @autoclosure () -> String) {
-        write(.debug, message)
-    }
-
-    /// The message is built behind an autoclosure and the closure is read
-    /// under the lock: with no sink installed nothing is interpolated at all,
-    /// which is what makes a `debug` line on a hot parsing path free.
-    private static func write(_ level: Level, _ message: () -> String) {
-        guard let sink = installed.withLock({ $0 }) else { return }
-
-        sink(level, message())
-    }
-
-    /// The sink the host installed, or `nil`.
+    /// The sink the host installed, if any.
     private static let installed = Mutex<Sink?>(nil)
 }

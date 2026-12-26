@@ -236,7 +236,7 @@ func highlighterIndexes() throws {
             paragraphs: [],
             strokes: [
                 RMPageDraft.Stroke(
-                    tool: .highlighter2, color: .highlighterOrange,
+                    tool: .highlighter2, color: .highlighterOrange, thickness: 1,
                     points: [
                         RMPageDraft.Point(x: 0, y: 0),
                         RMPageDraft.Point(x: 10, y: 0),

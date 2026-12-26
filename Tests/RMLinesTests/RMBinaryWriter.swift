@@ -2,12 +2,24 @@
 // Use of this source code is governed by an MIT-style license that can be
 // found in the LICENSE file.
 
-// The byte half of writing a page: little-endian scalars, varuints, tags,
-// identifiers and tagged subblocks. The mirror of `RMBinaryReader`, and
-// internal like it — the public door is `RMWriter`.
-//
-// Every byte here is one the tablet itself writes, and nothing below may
-// change one of them unless the tablet is shown to accept the change.
+// The byte half of a page, for tests that build one by hand: little-endian
+// scalars, varuints, tags, identifiers and tagged subblocks. rmlines-lib
+// writes the pages this package hands out; these bytes are the ones a test
+// needs to tell a lie rmlines-lib must refuse or read past.
+
+/// The type half of a field's tag: what the value after it is.
+enum TagType: UInt8 {
+    /// A tag whose value is an identifier.
+    case id = 0xF
+    /// A tag whose value is a length-prefixed block.
+    case length4 = 0xC
+    /// A tag whose value is eight bytes.
+    case byte8 = 0x8
+    /// A tag whose value is four bytes.
+    case byte4 = 0x4
+    /// A tag whose value is one byte.
+    case byte1 = 0x1
+}
 
 /// An identifier inside a page: the author who minted it and their
 /// counter.
@@ -64,7 +76,7 @@ struct RMBinaryWriter {
     /// Appends a tag made of a field index and a value type — the same
     /// `TagType` the reader matches against, so that the two halves cannot
     /// spell one type with two numbers.
-    mutating func appendTag(index: Int, type: RMBinaryReader.TagType) {
+    mutating func appendTag(index: Int, type: TagType) {
         append(varuint: UInt64(index) << 4 | UInt64(type.rawValue))
     }
 

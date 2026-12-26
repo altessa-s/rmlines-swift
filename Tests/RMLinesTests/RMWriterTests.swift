@@ -243,31 +243,6 @@ struct RMWriterTests {
         #expect(throws: WriteError.imageKeyNotSixteenBytes(count: 17)) { try RMWriter.page(resized) }
     }
 
-    /// Checks drafts with 20,000-character text and file name against a limit of 10,000 and expects `pageTooLarge`, while an ordinary draft passes the real limit.
-    ///
-    /// A block states its length in 32 bits. Four gibibytes of draft is no test fixture, so the bound is lowered for the test.
-    @Test("A draft too large for the format is an error, not a trap")
-    func aDraftTooLargeIsRefused() throws {
-        var draft = sampleDraft()
-        draft.paragraphs = [RMPageDraft.Paragraph(String(repeating: "a", count: 20_000))]
-        #expect(throws: WriteError.pageTooLarge(limit: 10_000)) {
-            try checkSizeFits(draft, limit: 10_000)
-        }
-        var picture = sampleDraft()
-        picture.images = [
-            RMPageDraft.Image(
-                file: String(repeating: "f", count: 20_000), key: Array(0..<16),
-                x: 0, y: 0, width: 10, height: 10
-            )
-        ]
-        #expect(throws: WriteError.pageTooLarge(limit: 10_000)) {
-            try checkSizeFits(picture, limit: 10_000)
-        }
-        // At the real bound an ordinary page is nowhere near it.
-        try checkSizeFits(sampleDraft())
-        _ = try RMWriter.page(sampleDraft())
-    }
-
     /// Writes marks anchored before and after the text on a draft with no paragraphs and expects three strokes, the loose one and both marks.
     ///
     /// The two sentinels name no paragraph, so they resolve even on a page with no text.
@@ -292,7 +267,7 @@ struct RMWriterTests {
 
     /// Writes drafts one item over the mark, loose stroke and character limits and expects `tooManyToNumber` naming each.
     ///
-    /// Past these limits the identifier ranges in `DraftID` overlap and two items would share one counter, which the file cannot tell apart.
+    /// Past these limits rmlines-lib's identifier ranges overlap and two items would share one counter, which the file cannot tell apart.
     @Test("More items than the counter ranges can name is an error, not a collision")
     func countersThatWouldCollideAreRefused() throws {
         let stroke = RMPageDraft.Stroke(
@@ -380,21 +355,6 @@ struct RMWriterTests {
         plainNamed.marksAuthor = UUID()
         #expect(try RMWriter.page(plain) == RMWriter.page(plainNamed))
     }
-
-    /// Computes the end of the character, mark and loose stroke ranges and expects each to equal the start of the next.
-    ///
-    /// A limit that does not match where the next range begins is a collision waiting for a draft that reaches it.
-    @Test("Each identifier range ends where the next one begins")
-    func theRangesAbut() {
-        #expect(DraftID.firstCharacter + UInt64(DraftID.characterLimit) == DraftID.firstMark)
-        #expect(
-            DraftID.firstMark + UInt64(DraftID.markLimit) * DraftID.markStride
-                == DraftID.firstLooseStroke
-        )
-        #expect(
-            DraftID.firstLooseStroke + UInt64(DraftID.looseStrokeLimit) == DraftID.firstImage
-        )
-    }
 }
 
 /// Tests for anchors in empty paragraphs.
@@ -418,4 +378,15 @@ extension RMWriterTests {
         let page = try RMParser.parsePage(RMWriter.page(draft))
         #expect(page.text?.lines == [body, ""])
     }
+}
+
+/// The counter ranges rmlines-lib's writer numbers a page's items in, as far
+/// as the tests need them: how many of each kind fit before the next range.
+private enum DraftID {
+    /// How many marks fit before the loose strokes begin.
+    static let markLimit = 12_500
+    /// How many loose strokes fit before the images begin.
+    static let looseStrokeLimit = 100_000
+    /// How many characters, newlines included, fit before the marks begin.
+    static let characterLimit = 99_980
 }

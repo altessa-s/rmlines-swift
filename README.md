@@ -3,9 +3,10 @@
 Reading and writing the reMarkable `.rm` v6 page format: strokes, typed text and its paragraphs, highlights and images. `RMWriter` writes fresh
 pages the tablet accepts. The package does not draw, and it knows nothing about the cloud, the document index or Finder.
 
-A standalone Swift package with no dependencies. Consumers link either the sources or the `RMLines.xcframework` this repository builds. For other
-platforms there is **[rmlines-lib](https://github.com/altessa-s/rmlines-lib)**, the same format as a portable C23 library: the two read the same
-pages to the same strokes, text and styles, and write the same draft to the same bytes.
+A Swift binding to **[rmlines-lib](https://github.com/altessa-s/rmlines-lib)**, the portable C23 library that reads, writes and edits the format.
+The Swift types and errors are this package's; the parsing, the writing and the erasing are rmlines-lib's, so the two read the same pages to the
+same strokes, text and styles and write the same draft to the same bytes. Consumers link either the sources or the `RMLines.xcframework` this
+repository builds.
 
 Part of **[Slate Drive](https://slatedrive.app)** ([repository](https://github.com/altessa-s/slatedrive)), the macOS app that shows a reMarkable
 library in Finder. Its sibling **[rmdoc-swift](https://github.com/altessa-s/rmdoc-swift)** packs and unpacks the `.rmdoc` container these pages
@@ -19,8 +20,12 @@ tests run without CoreGraphics drawing.
 
 ## Dependencies
 
-None beyond the platform: Foundation, CoreGraphics, and `Synchronization` for one lock. Diagnostics go to a sink the host installs and nowhere until it
-does (see [Diagnostics](#diagnostics)).
+No external package dependencies. The package compiles rmlines-lib v1.2.2 from `Sources/CRMLines` ([MIT licence](Sources/CRMLines/LICENSE)) and
+uses Foundation, CoreGraphics, and `Synchronization` for one lock. Diagnostics go to a sink the host installs and nowhere until it does (see
+[Diagnostics](#diagnostics)).
+
+`Scripts/update-clib.sh <rmlines-lib checkout> [ref]` replaces `Sources/CRMLines` with a tagged revision of rmlines-lib and records it in
+`VERSION` and `COMMIT`. Run it on macOS.
 
 CoreGraphics is the one platform type in the public API (`CGRect` on a highlight, `CGSize` on the sheet). It pins the package to Apple platforms,
 alongside the `.macOS(.v15)` and `.iOS(.v18)` the manifest declares. Off Apple platforms, use [rmlines-lib](https://github.com/altessa-s/rmlines-lib).
@@ -132,7 +137,8 @@ The same draft always writes the same bytes.
 | `WriteError.anchorOutOfRange` | A mark or an image is fastened to a paragraph the draft does not have. Written anyway, the ink would hang on nothing and vanish. |
 | `WriteError.tooManyToNumber` | More items of one kind than a page's identifier ranges can name. Past the limit two items would be handed one counter. |
 | `WriteError.imageKeyNotSixteenBytes` | An image keyed by anything but the sixteen bytes an attachment key is. |
-| `WriteError.pageTooLarge` | A draft so large that a block of the page would run past the 4 GiB its 32-bit length field can state. Checked before anything is laid out. |
+| `WriteError.pageTooLarge` | A draft so large that a block of the page would run past the 4 GiB its 32-bit length field can state. |
+| `WriteError.invalidDraft` | A draft the tablet would not take: a nil author, a sheet or column that is not a size, a line break or a NUL in a paragraph, a tool, colour or thickness the tablet does not pair (a highlighter is drawn at thickness 1), a point that is not finite. `field` names what was refused. |
 
 On any error nothing is written.
 
@@ -256,13 +262,11 @@ Other suites:
 | `RMEditorTests`, `HiddenLayerEraseTests` | Erasing in place: one item, several, hidden layers, and the refusals. |
 | `ParseRecoveryTests`, `CyclicGroupTests` | What a page that will not wholly parse does: truncation and a block declared past the end are errors; an unknown block and an unreadable stroke cost their block and are counted in `skippedBlocks`. Also what a page built to be hostile costs. |
 | `FormatEdgeCaseTests`, `HardeningTests` | Hand-built and sample pages for the format's less common shapes, and values that are not numbers. |
-| `TextLayoutAnchorTests` | Where handwriting anchored before, inside and after the text is placed. |
 | `HeaderVersionTests` | An older generation is refused by its version; strange bytes as an unsupported format. |
 | `ParagraphFormatTests` | The style record decoded: a heading level read off the fields that follow `tag 1`, a nesting depth packed into half a byte. |
 | `TextColumnTests` | The widest column that leaves a margin. |
 | `RMPageTests` | `RMPage.with(templateName:)` carries every other field, and a field added to the page has to be added there too. |
-| `BinaryReaderTests` | A count the file declares is checked, not trusted: believed, it would trap the process or reserve memory that is not there. |
-| `LoggingTests` | The diagnostics sink: silence is the default, a message is not built without a sink, and the latest install stands. |
+| `LoggingTests` | The diagnostics sink: silence is the default, a lost block reaches an installed sink, and the latest install stands. |
 
 There are no tests that need a picture; ink widths, palettes, type metrics and templates belong with the renderer.
 

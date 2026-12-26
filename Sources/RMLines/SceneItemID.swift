@@ -39,9 +39,4 @@ public struct SceneItemID: Hashable, Sendable, Codable, CustomStringConvertible 
 
     /// The identifier as `author:counter`.
     public var description: String { "\(author):\(counter)" }
-
-    /// Creates an identifier from the parser's CRDT identifier.
-    init(_ id: CrdtID) {
-        self.init(author: id.author, counter: id.counter)
-    }
 }

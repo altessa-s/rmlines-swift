@@ -46,8 +46,14 @@ targets:
     supportedDestinations: [macOS, iOS]
     sources:
       - path: Sources/RMLines
+      # rmlines-lib, compiled into the framework rather than linked beside it.
+      - path: Sources/CRMLines/src
+        includes: ["*.c"]
     settings:
       base:
+        GCC_C_LANGUAGE_STANDARD: c2x
+        HEADER_SEARCH_PATHS: "$(SRCROOT)/Sources/CRMLines/include"
+        SWIFT_INCLUDE_PATHS: "$(SRCROOT)/Sources/CRMLines/include"
         PRODUCT_NAME: RMLines
         PRODUCT_MODULE_NAME: RMLines
         # No bundle and no resources: the framework is the dynamic library

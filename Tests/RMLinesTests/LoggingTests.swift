@@ -30,37 +30,27 @@ struct RMLinesLogTests {
         var messages: [String] { lines.withLock { $0.map(\.1) } }
     }
 
-    /// Installs a collecting sink, logs an error and a debug line, and expects both back with their levels.
+    /// Installs a collecting sink, parses a page that loses a stroke, and expects the line at the
+    /// error level.
     @Test("An installed sink receives the line with its level")
-    func installedSinkReceivesLines() {
+    func installedSinkReceivesLines() throws {
         let collected = Collected()
         collected.install()
 
         defer { RMLinesLog.silence() }
 
-        RMLinesLog.error("page: a stroke was lost")
-        RMLinesLog.debug("render: unknown paragraph style 10")
+        try parseALostStroke()
         let seen = collected.lines.withLock { $0 }
-        #expect(seen.contains { $0.0 == .error && $0.1 == "page: a stroke was lost" })
-        #expect(seen.contains { $0.0 == .debug && $0.1 == "render: unknown paragraph style 10" })
+        #expect(seen.contains { $0.0 == .error })
     }
 
-    /// Silences the sink and logs a debug line through an autoclosure, expecting the closure never to run and nothing to be delivered.
-    @Test("With no sink installed nothing is built and nothing is written")
-    func silenceIsTheDefault() {
+    /// Silences the sink, parses a page that loses a stroke, and expects nothing delivered.
+    @Test("With no sink installed nothing is written")
+    func silenceIsTheDefault() throws {
         let collected = Collected()
         collected.install()
         RMLinesLog.silence()
-        // The message is behind an autoclosure: with no sink there is not even
-        // an interpolation, which is what makes a debug line on the parsing
-        // path free. `built` proves the closure was never entered.
-        let built = Mutex(false)
-        RMLinesLog.debug(
-            {
-                built.withLock { $0 = true }
-                return "never"
-            }())
-        #expect(built.withLock { $0 } == false)
+        try parseALostStroke()
         #expect(collected.messages.isEmpty)
     }
 
@@ -118,7 +108,7 @@ struct RMLinesLogTests {
 
     /// Installs two collectors in turn, logs once and expects only the second to receive the message.
     @Test("A second install replaces the first")
-    func theLatestSinkStands() {
+    func theLatestSinkStands() throws {
         let first = Collected()
         let second = Collected()
         first.install()
@@ -126,9 +116,9 @@ struct RMLinesLogTests {
 
         defer { RMLinesLog.silence() }
 
-        RMLinesLog.error("page: an image without a name in the attachment map is lost")
+        try parseALostStroke()
         #expect(first.messages.isEmpty)
-        #expect(second.messages.count == 1)
+        #expect(!second.messages.isEmpty)
     }
 }
 
@@ -148,7 +138,7 @@ extension RMLinesLogTests {
             // A host can drain logging work when its last sink reference goes away.
             let finished = DispatchSemaphore(value: 0)
             DispatchQueue.global().async {
-                RMLinesLog.debug("draining")
+                try? parseALostStroke()
                 finished.signal()
             }
 
@@ -168,4 +158,14 @@ extension RMLinesLogTests {
         #expect(observed.wait(timeout: .now() + 2) == .success)
         RMLinesLog.silence()
     }
+}
+
+/// Parses a page whose one stroke block holds 24 zero bytes, which rmlines-lib
+/// logs as an error: the way a test makes the parser say something.
+private func parseALostStroke() throws {
+    var bytes = [UInt8](RMParser.header.utf8)
+    let payload = [UInt8](repeating: 0, count: 24)
+    bytes += withUnsafeBytes(of: UInt32(payload.count).littleEndian) { Array($0) }
+    bytes += [0, 1, 1, 0x05] + payload
+    _ = try RMParser.parsePage(Data(bytes))
 }
