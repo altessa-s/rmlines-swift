@@ -146,23 +146,26 @@ public struct RMPageDraft: Sendable {
         /// colours.
         public var argb: UInt32?
         /// `thicknessScale` — the setting on the tablet, 1, 2 or 3, and not
-        /// a factor: whatever it does to the line is already in `width`.
+        /// a factor: whatever it does to the line is already in `width`. A
+        /// highlighter takes 1 only (or the value a tablet writes for it);
+        /// `RMWriter.page` refuses any other as `WriteError.invalidDraft`.
         public var thickness: Double
         /// The samples of the stroke, in order.
         public var points: [Point]
 
-        /// Creates a stroke.
+        /// Creates a stroke. Without a `thickness` a highlighter is drawn
+        /// at 1, the one it takes, and every other tool at 2.
         public init(
             tool: PenTool,
             color: PenColor,
             argb: UInt32? = nil,
-            thickness: Double = 2,
+            thickness: Double? = nil,
             points: [Point]
         ) {
             self.tool = tool
             self.color = color
             self.argb = argb
-            self.thickness = thickness
+            self.thickness = thickness ?? (tool.isHighlighter ? 1 : 2)
             self.points = points
         }
     }

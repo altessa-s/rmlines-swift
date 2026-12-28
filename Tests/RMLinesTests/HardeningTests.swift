@@ -228,11 +228,13 @@ private func rootText(
     return writerBlock(7, text.bytes)
 }
 
-/// Gives one line two paragraph styles keyed by its first character and its newline, in both file orders, and expects the style from the later record.
-@Test("Two styles on one line resolve by file order: the later one wins")
-func twoStylesOnOneLineTakeTheLater() throws {
-    // "ab\ncd": the 'a' (1:20) and the newline (1:22) are both in paragraph 0,
-    // so a style keyed by either belongs to line 1.
+/// Gives line 1 two paragraph styles, one keyed by the newline before it and one by the first
+/// character of line 0, in both file orders, and expects the newline's style whatever the order.
+@Test("A style belongs to the line after its newline, whatever the file order")
+func aStyleKeyedByTheNewlineWins() throws {
+    // "ab\ncd": the newline (1:22) ends line 0, so a style keyed by it is
+    // line 1's. The 'a' (1:20) ends no line, and rmlines-lib reads no style
+    // into line 1 from it.
     let records: [(id: WriterID, left: WriterID, text: String)] = [((1, 20), (0, 0), "ab\ncd")]
 
     for (first, second) in [((1, 20), (1, 22)), ((1, 22), (1, 20))] as [(WriterID, WriterID)] {
@@ -247,7 +249,8 @@ func twoStylesOnOneLineTakeTheLater() throws {
                 )))
         let text = try #require(parsed.text)
         #expect(text.lines == ["ab", "cd"])
-        #expect(text.formats[1]?.raw == ParagraphStyle.subheading.rawValue, "keys \(first), \(second)")
+        let newline = second == (1, 22) ? ParagraphStyle.subheading : ParagraphStyle.heading
+        #expect(text.formats[1]?.raw == newline.rawValue, "keys \(first), \(second)")
     }
 }
 

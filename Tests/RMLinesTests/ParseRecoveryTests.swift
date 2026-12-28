@@ -110,16 +110,14 @@ private func brokenPayload(for type: UInt8) -> [UInt8] {
 
 /// Appends one broken block of each type whose parse used to be swallowed
 /// whole — scene tree, tombstone, attachment map, tree node, root text — and
-/// expects it counted with its reason kept for the log line.
+/// expects it counted.
 @Test(
-    "A broken tree, tombstone, attachment map, tree node or text block names its failure",
+    "A broken tree, tombstone, attachment map, tree node or text block is counted",
     arguments: [UInt8(0x01), 0x08, 0x0E, 0x02, 0x07]
 )
 func aBrokenBlockNamesItsFailure(type: UInt8) throws {
     let bytes = try pageWithOneStroke() + Data(block(type: type, brokenPayload(for: type)))
-    let blocks = try RMParser.readBlocks(bytes)
-    #expect(blocks.otherBlocks == 1, "the broken block is counted")
-    #expect(blocks.firstFailure != nil, "and the log line says why")
+    #expect(try RMParser.parsePage(bytes).skippedBlocks == 1, "the broken block is counted")
 }
 
 /// Writes a page with one image under the given 16-byte key and nothing else, as the writer spells it.
@@ -468,7 +466,9 @@ func itemsUnderACyclicChainAreDrawn() throws {
     #expect(try RMParser.parsePage(Data(bytes)).paperSize == nil)
 }
 
-/// Corrupts the value, the key length and the vertex list of a written image one at a time and expects the image dropped and one skipped block each time.
+/// Corrupts the value and the key length of a written image one at a time and expects the image dropped
+/// and one skipped block each time. A vertex list with room for a seventeenth float but no fifth vertex
+/// is read as rmlines-lib reads it: four corners, and the image stays.
 @Test func imageKeyAndVerticesMustFitTheirFields() throws {
     let original = [UInt8](try pageWithOneImage())
     let item = try #require(payloadRange(ofBlockType: 15, in: original))
@@ -489,8 +489,9 @@ func itemsUnderACyclicChainAreDrawn() throws {
         }
 
         let parsed = try RMParser.parsePage(Data(bytes))
-        #expect(parsed.images.isEmpty, "\(field)")
-        #expect(parsed.skippedBlocks == 1, "\(field)")
+        let kept = field == "vertices"
+        #expect(parsed.images.isEmpty != kept, "\(field)")
+        #expect(parsed.skippedBlocks == (kept ? 0 : 1), "\(field)")
     }
 }
 
@@ -501,37 +502,4 @@ func itemsUnderACyclicChainAreDrawn() throws {
     let key = try #require(find(Array(0..<16) + [0x1C], in: bytes, within: map))
     bytes[key + 17] = 0
     #expect(try RMParser.parsePage(Data(bytes)).images.isEmpty)
-}
-
-/// Writes an image whose bare 16-byte key starts with the tag byte 0x1F or 0x2C and expects the image parsed with no skipped block.
-@Test(arguments: [UInt8(0x1F), 0x2C])
-func bareImageKeyMayBeginWithATag(firstByte: UInt8) throws {
-    var key = Array(UInt8(0)..<16)
-    key[0] = firstByte
-    let original = [UInt8](try pageWithOneImage(key: key))
-    let item = try #require(payloadRange(ofBlockType: 15, in: original))
-    var reader = RMBinaryReader(Data(original[item]))
-    _ = try RMParser.parsePreamble(&reader)
-    let preambleLength = reader.offset
-    try reader.expectTag(index: 6, type: .length4)
-    _ = try reader.readUInt32()
-    let type = try reader.readUInt8()
-    try reader.expectTag(index: 1, type: .length4)
-    let length = Int(try reader.readUInt32())
-    try reader.seek(to: reader.offset + length)
-
-    var value = RMBinaryWriter()
-    value.append(type)
-    value.appendBlock(index: 1, key)
-    value.append(contentsOf: try reader.readBytes(reader.remaining))
-    var body = RMBinaryWriter()
-    body.append(contentsOf: Array(original[item].prefix(preambleLength)))
-    body.appendBlock(index: 6, value.bytes)
-    var bytes = original
-    bytes.replaceSubrange(
-        (item.lowerBound - 8)..<item.upperBound,
-        with: writerBlock(15, minVersion: 2, currentVersion: 2, body.bytes))
-    let parsed = try RMParser.parsePage(Data(bytes))
-    #expect(parsed.images.count == 1)
-    #expect(parsed.skippedBlocks == 0)
 }

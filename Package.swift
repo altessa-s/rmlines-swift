@@ -20,8 +20,14 @@ let package = Package(
         .library(name: "RMLines", targets: ["RMLines"])
     ],
     targets: [
+        // rmlines-lib, vendored by Scripts/update-clib.sh from a tagged revision.
+        .target(
+            name: "CRMLines",
+            exclude: ["LICENSE", "COPYRIGHT", "VERSION", "COMMIT"]
+        ),
         .target(
             name: "RMLines",
+            dependencies: ["CRMLines"],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .testTarget(
@@ -32,5 +38,6 @@ let package = Package(
             resources: [.copy("Fixtures")],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
-    ]
+    ],
+    cLanguageStandard: .c2x
 )
