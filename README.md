@@ -20,7 +20,7 @@ tests run without CoreGraphics drawing.
 
 ## Dependencies
 
-No external package dependencies. The package compiles rmlines-lib v1.2.2 from `Sources/CRMLines` ([MIT licence](Sources/CRMLines/LICENSE)) and
+No external package dependencies. The package compiles rmlines-lib v1.2.3 from `Sources/CRMLines` ([MIT licence](Sources/CRMLines/LICENSE)) and
 uses Foundation, CoreGraphics, and `Synchronization` for one lock. Diagnostics go to a sink the host installs and nowhere until it does (see
 [Diagnostics](#diagnostics)).
 
