@@ -176,7 +176,7 @@ Two levels: a piece of the page was lost (`error`), or the format held something
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/altessa-s/rmlines-swift.git", from: "1.0.4"),
+    .package(url: "https://github.com/altessa-s/rmlines-swift.git", from: "2.0.0"),
 ],
 targets: [
     .target(
