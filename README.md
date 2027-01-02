@@ -20,7 +20,7 @@ tests run without CoreGraphics drawing.
 
 ## Dependencies
 
-No external package dependencies. The package compiles rmlines-lib v1.2.3 from `Sources/CRMLines` ([MIT licence](Sources/CRMLines/LICENSE)) and
+No external package dependencies. The package compiles rmlines-lib v1.2.4 from `Sources/CRMLines` ([MIT licence](Sources/CRMLines/LICENSE)) and
 uses Foundation, CoreGraphics, and `Synchronization` for one lock. Diagnostics go to a sink the host installs and nowhere until it does (see
 [Diagnostics](#diagnostics)).
 
@@ -176,7 +176,7 @@ Two levels: a piece of the page was lost (`error`), or the format held something
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/altessa-s/rmlines-swift.git", from: "2.0.0"),
+    .package(url: "https://github.com/altessa-s/rmlines-swift.git", from: "2.0.1"),
 ],
 targets: [
     .target(
